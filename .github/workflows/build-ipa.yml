@@ -5,15 +5,22 @@ on:
   push:
     branches: [main, master]
 
+# 新提交自动取消上一轮：只跑最新版本，不再排队
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Restore app icon
         run: |
@@ -25,45 +32,58 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Cache Swift packages
+      # XcodeGen 走直链压缩包（约 6MB），比 brew 快得多，且整包缓存
+      - name: Cache XcodeGen
         uses: actions/cache@v4
         with:
-          path: |
-            build/SourcePackages
-            ~/Library/Caches/org.swift.swiftpm
-          key: spm-${{ hashFiles('project.yml') }}
-          restore-keys: |
-            spm-
+          path: ~/xcodegen
+          key: xcodegen-latest
+
+      - name: Install XcodeGen
+        run: |
+          if [ ! -x "$HOME/xcodegen/bin/xcodegen" ]; then
+            curl -sL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+            unzip -qo /tmp/xcodegen.zip -d "$HOME/xcodegen"
+          fi
+          echo "$HOME/xcodegen/bin" >> "$GITHUB_PATH"
+          "$HOME/xcodegen/bin/xcodegen" --version
 
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Resolve Swift packages
-        run: |
-          set -o pipefail
-          touch resolve.log build.log
-          xcodebuild -version | tee resolve.log
-          xcodebuild -resolvePackageDependencies \
-            -project PocketDream.xcodeproj \
-            -scheme PocketDream \
-            -skipMacroValidation 2>&1 | tee -a resolve.log
+      # 缓存依赖与编译产物：命中后只增量编译改动的那几个 Swift 文件
+      - name: Cache packages and build products
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/SourcePackages
+            build/Build
+            ~/Library/Caches/org.swift.swiftpm
+          key: ios-${{ hashFiles('project.yml') }}-${{ hashFiles('Sources/**/*.swift', 'Assets.xcassets/**') }}
+          restore-keys: |
+            ios-${{ hashFiles('project.yml') }}-
+            ios-
 
       - name: Build (unsigned)
         run: |
           set -o pipefail
+          touch resolve.log build.log
+          xcodebuild -version | tee resolve.log
           xcodebuild build \
             -project PocketDream.xcodeproj \
             -scheme PocketDream \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
+            -quiet \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            -skipMacroValidation 2>&1 | tee build.log
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            VALIDATE_PRODUCT=NO 2>&1 | tee -a build.log
 
       - name: Publish failure logs
         if: failure()
@@ -76,19 +96,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Failure summary
-        if: failure()
-        run: |
-          echo '## Build failed — log tail' >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          tail -n 120 resolve.log >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-          tail -n 200 build.log >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-
       - name: Package IPA
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/PocketDream.app Payload/
+          rm -f PocketDream-unsigned.ipa
           zip -qry PocketDream-unsigned.ipa Payload
           ls -lh PocketDream-unsigned.ipa
 
