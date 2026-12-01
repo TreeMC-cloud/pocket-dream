@@ -19,11 +19,7 @@ struct ChatView: View {
         NavigationStack {
             Group {
                 if llmModels.isEmpty {
-                    ContentUnavailableView(
-                        "还没有对话模型",
-                        systemImage: "bubble.left.and.bubble.right",
-                        description: Text("请到「模型」页下载一个 GGUF 对话模型（推荐 Qwen2.5-1.5B）。")
-                    )
+                    emptyState
                 } else {
                     messageList
                 }
@@ -71,6 +67,7 @@ struct ChatView: View {
             .task(id: selectedID) {
                 await loadSelected()
             }
+            .keyboardDismissToolbar()
             .onAppear {
                 if selectedID.isEmpty, let first = llmModels.first {
                     selectedID = first.id
@@ -92,6 +89,62 @@ struct ChatView: View {
 
     private var currentName: String {
         models.installedModel(id: selectedID)?.name ?? "选择模型"
+    }
+
+    private var recommendedLLM: CatalogModel? {
+        ModelCatalog.all.first { $0.kind == .llm && $0.recommended }
+            ?? ModelCatalog.all.first { $0.kind == .llm }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "bubble.left.and.bubble.right.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(Color.accentColor)
+            Text("还没有对话模型")
+                .font(.headline)
+            Text("下载一个 1.1GB 的本地对话模型，之后断网也能聊。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+
+            if let model = recommendedLLM {
+                if let state = models.downloads[model.id] {
+                    VStack(spacing: 8) {
+                        ProgressView(value: state.phase == .downloading ? state.fraction : 1)
+                            .frame(width: 220)
+                        Text(downloadText(state))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Button {
+                        if let model = recommendedLLM { models.download(model) }
+                    } label: {
+                        Label("一键下载推荐模型", systemImage: "arrow.down.circle.fill")
+                            .frame(minWidth: 190)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                }
+            }
+            Text("也可以在「模型」页挑选更轻量的版本")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.bottom, 40)
+    }
+
+    private func downloadText(_ state: DownloadState) -> String {
+        switch state.phase {
+        case .downloading:
+            return "下载中 \(Int(state.fraction * 100))% · 请保持前台"
+        case .extracting:
+            return "下载完成，正在解压…"
+        case .failed(let reason):
+            return reason
+        }
     }
 
     private var messageList: some View {
@@ -124,6 +177,8 @@ struct ChatView: View {
                     }
                     .padding(12)
                 }
+                .scrollDismissesKeyboard(.interactively)
+                .dismissKeyboardOnTap()
                 .onChange(of: chat.messages.last?.text) { _, _ in
                     if let last = chat.messages.last {
                         withAnimation(.easeOut(duration: 0.1)) {
