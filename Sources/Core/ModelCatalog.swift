@@ -58,7 +58,7 @@ enum ModelCatalog {
     static func downloadURL(for model: CatalogModel, mirror: String) -> URL {
         let host = mirror.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty, host != "huggingface.co",
-              var comps = URLComponents(url: model.url, scheme: nil, resolvingAgainstBaseURL: false) else {
+              var comps = URLComponents(url: model.url, resolvingAgainstBaseURL: false) else {
             return model.url
         }
         comps.host = host
