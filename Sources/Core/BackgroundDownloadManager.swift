@@ -8,9 +8,12 @@ final class BackgroundDownloadManager: NSObject {
     static let sessionIdentifier = "com.pocketai.pocketdream.downloads"
     private static let separator = "\u{1F}"
 
-    private var backgroundSessionCompletionHandler: (() -> Void)?
+    /// 由 AppDelegate 注入的系统回调，后台事件处理完毕后必须调用
+    var backgroundSessionCompletionHandler: (() -> Void)?
 
+    /// 主线程回调：模型 ID、进度 0~1
     var onProgress: ((String, Double) -> Void)?
+    /// 主线程回调：模型 ID、已落盘文件、错误
     var onFinish: ((String, URL?, Error?) -> Void)?
 
     private lazy var session: URLSession = {
@@ -25,10 +28,6 @@ final class BackgroundDownloadManager: NSObject {
 
     private override init() {
         super.init()
-    }
-
-    func setBackgroundCompletionHandler(_ handler: @escaping () -> Void) {
-        backgroundSessionCompletionHandler = handler
     }
 
     // MARK: - 任务描述编解码

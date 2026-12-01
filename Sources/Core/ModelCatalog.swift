@@ -55,9 +55,14 @@ enum ModelCatalog {
     }
 
     /// 国内可用镜像预设
-    static let mirrorPresets: [(label: String, host: String)] = [
-        ("官方源", "huggingface.co"),
-        ("国内镜像", "hf-mirror.com")
+    struct MirrorPreset: Hashable {
+        let label: String
+        let host: String
+    }
+
+    static let mirrorPresets: [MirrorPreset] = [
+        MirrorPreset(label: "官方源", host: "huggingface.co"),
+        MirrorPreset(label: "国内镜像", host: "hf-mirror.com")
     ]
 
     /// 把用户填写的镜像（可带 https:// 前缀与末尾斜杠）规整成纯主机名
