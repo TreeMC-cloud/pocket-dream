@@ -12,6 +12,7 @@ struct GenerateView: View {
     @State private var seedText = "0"
     @State private var pickerItem: PhotosPickerItem?
     @State private var savedToGallery = false
+    @State private var toast: String?
 
     private var sdModels: [InstalledModel] {
         models.installed.filter { $0.kind == .diffusion }
@@ -21,15 +22,16 @@ struct GenerateView: View {
         models.installedModel(id: selectedID)
     }
 
+    private var recommendedDiffusion: CatalogModel? {
+        ModelCatalog.all.first { $0.kind == .diffusion && $0.recommended }
+            ?? ModelCatalog.all.first { $0.kind == .diffusion }
+    }
+
     var body: some View {
         NavigationStack {
             Group {
                 if sdModels.isEmpty {
-                    ContentUnavailableView(
-                        "还没有生图模型",
-                        systemImage: "paintbrush",
-                        description: Text("请到「模型」页下载 SD 1.5 CoreML 模型（约 2GB）。")
-                    )
+                    emptyState
                 } else {
                     content
                 }
@@ -64,6 +66,75 @@ struct GenerateView: View {
                     selectedID = first.id
                 }
             }
+            .keyboardDismissToolbar()
+            .overlay(alignment: .bottom) {
+                if let toast {
+                    Text(toast)
+                        .font(.footnote)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.bottom, 26)
+                }
+            }
+            .onChange(of: toast) { _, value in
+                guard value != nil else { return }
+                Task {
+                    try? await Task.sleep(nanoseconds: 1_600_000_000)
+                    toast = nil
+                }
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "paintbrush.pointed.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(Color.accentColor)
+            Text("还没有生图模型")
+                .font(.headline)
+            Text("需要先下载约 2GB 的 SD 1.5 本地模型，下载完成后即可完全离线出图。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+
+            if let model = recommendedDiffusion {
+                if let state = models.downloads[model.id] {
+                    VStack(spacing: 8) {
+                        ProgressView(value: state.phase == .downloading ? state.fraction : 1)
+                            .frame(width: 220)
+                        Text(stateText(state))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Button {
+                        if let model = recommendedDiffusion { models.download(model) }
+                    } label: {
+                        Label("一键下载推荐模型", systemImage: "arrow.down.circle.fill")
+                            .frame(minWidth: 190)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                }
+            }
+            Text("也可以在「模型」页挑选其他模型")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.bottom, 40)
+    }
+
+    private func stateText(_ state: DownloadState) -> String {
+        switch state.phase {
+        case .downloading:
+            return "下载中 \(Int(state.fraction * 100))% · 请保持前台"
+        case .extracting:
+            return "下载完成，正在解压…"
+        case .failed(let reason):
+            return reason
         }
     }
 
@@ -82,9 +153,29 @@ struct GenerateView: View {
                 }
 
                 GroupBox("提示词") {
-                    TextEditor(text: $params.prompt)
-                        .frame(minHeight: 72)
-                        .font(.body)
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextEditor(text: $params.prompt)
+                            .frame(minHeight: 72)
+                            .font(.body)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(Self.promptSuggestions, id: \.self) { item in
+                                    Button {
+                                        params.prompt = item
+                                    } label: {
+                                        Text(item)
+                                            .font(.caption)
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
                 }
 
                 GroupBox("参考图（图生图）") {
@@ -135,11 +226,7 @@ struct GenerateView: View {
                     }
                 } else {
                     Button {
-                        savedToGallery = false
-                        if !params.randomSeed {
-                            params.seed = UInt32(seedText) ?? 0
-                        }
-                        Task { await diffusion.generate(params) }
+                        startGeneration()
                     } label: {
                         Text("开始生成")
                             .frame(maxWidth: .infinity)
@@ -155,22 +242,48 @@ struct GenerateView: View {
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
-                            HStack {
+
+                            HStack(spacing: 12) {
                                 Button {
                                     gallery.save(image: result, prompt: diffusion.lastPrompt)
                                     savedToGallery = true
+                                    toast = "已存入 App 相册"
                                 } label: {
-                                    Label(savedToGallery ? "已存入相册" : "存入相册", systemImage: "photo.on.rectangle")
+                                    Label(savedToGallery ? "已存入" : "存入相册", systemImage: "photo.on.rectangle")
                                 }
                                 .disabled(savedToGallery)
+
                                 Button {
                                     gallery.saveToPhotos(result)
+                                    toast = "已保存到系统相册"
                                 } label: {
                                     Label("系统相册", systemImage: "square.and.arrow.down")
                                 }
+
                                 ShareLink(item: Image(uiImage: result),
                                           preview: SharePreview("生成图片", image: Image(uiImage: result))) {
                                     Image(systemName: "square.and.arrow.up")
+                                }
+                            }
+                            .font(.footnote)
+
+                            Divider()
+
+                            HStack(spacing: 12) {
+                                Button {
+                                    params.startingImage = result
+                                    params.strength = 0.55
+                                    toast = "已设为参考图，调好重绘强度再生成"
+                                } label: {
+                                    Label("用这张继续改", systemImage: "wand.and.stars")
+                                }
+                                .disabled(currentModel?.supportsImg2Img != true)
+
+                                Button {
+                                    params.randomSeed = true
+                                    startGeneration()
+                                } label: {
+                                    Label("再来一张", systemImage: "arrow.clockwise")
                                 }
                             }
                             .font(.footnote)
@@ -180,6 +293,16 @@ struct GenerateView: View {
             }
             .padding(14)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .dismissKeyboardOnTap()
+    }
+
+    private func startGeneration() {
+        savedToGallery = false
+        if !params.randomSeed {
+            params.seed = UInt32(seedText) ?? 0
+        }
+        Task { await diffusion.generate(params) }
     }
 
     private var img2imgControls: some View {
@@ -223,4 +346,12 @@ struct GenerateView: View {
             set: { params.steps = Int($0) }
         )
     }
+
+    private static let promptSuggestions: [String] = [
+        "a red fox in snowy forest, soft light, highly detailed",
+        "cyberpunk street at night, neon reflections, cinematic",
+        "a bowl of ramen, steam, warm light, product photo",
+        "minimalist poster, geometric shapes, pastel colors",
+        "chinese ink painting, misty mountains, empty space"
+    ]
 }
