@@ -38,7 +38,6 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      # XcodeGen 走直链压缩包（约 6MB），比 brew 快得多，且整包缓存
       - name: Cache XcodeGen
         uses: actions/cache@v4
         with:
@@ -48,18 +47,22 @@ jobs:
       - name: Install XcodeGen
         run: |
           exec > >(tee -a build.log) 2>&1
-          if [ ! -x "$HOME/xcodegen/bin/xcodegen" ]; then
+          if [ -z "$(find "$HOME/xcodegen" -type f -name xcodegen 2>/dev/null)" ]; then
+            rm -rf "$HOME/xcodegen"
             curl -sSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
             unzip -qo /tmp/xcodegen.zip -d "$HOME/xcodegen"
           fi
-          echo "$HOME/xcodegen/bin" >> "$GITHUB_PATH"
+          BIN=$(find "$HOME/xcodegen" -type f -name xcodegen | head -1)
+          echo "xcodegen bin = $BIN"
+          chmod +x "$BIN"
+          echo "$(dirname "$BIN")" >> "$GITHUB_PATH"
+          "$BIN" --version
 
       - name: Generate Xcode project
         run: |
-          "$HOME/xcodegen/bin/xcodegen" generate 2>&1 | tee -a build.log
+          xcodegen generate 2>&1 | tee -a build.log
           ls -d PocketDream.xcodeproj 2>&1 | tee -a build.log
 
-      # 缓存依赖与编译产物：命中后只增量编译改动的那几个 Swift 文件
       - name: Cache packages and build products
         uses: actions/cache@v4
         with:
@@ -76,6 +79,7 @@ jobs:
         run: |
           set -o pipefail
           echo "=== build start ===" | tee -a build.log
+          xcodebuild -version 2>&1 | tee -a build.log
           xcodebuild build \
             -project PocketDream.xcodeproj \
             -scheme PocketDream \
