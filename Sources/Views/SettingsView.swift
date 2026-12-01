@@ -51,6 +51,9 @@ struct SettingsView: View {
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
+            .keyboardDismissToolbar()
+            .scrollDismissesKeyboard(.interactively)
+            .dismissKeyboardOnTap()
         }
     }
 }
