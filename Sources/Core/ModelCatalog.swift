@@ -1,0 +1,67 @@
+import Foundation
+
+enum ModelKind: String, Codable {
+    case diffusion
+    case llm
+}
+
+struct CatalogModel: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let kind: ModelKind
+    let detail: String
+    let sizeGB: Double
+    let url: URL
+    let fileName: String
+    let recommended: Bool
+}
+
+enum ModelCatalog {
+    static let all: [CatalogModel] = [
+        CatalogModel(
+            id: "sd15-coreml",
+            name: "SD 1.5（CoreML 分块版）",
+            kind: .diffusion,
+            detail: "512×512 · ANE 加速 · 文生图 / 图生图",
+            sizeGB: 1.97,
+            url: URL(string: "https://huggingface.co/coreml-community/coreml-stable-diffusion-v1-5/resolve/main/split-einsum/v1-5_split-einsum.zip")!,
+            fileName: "v1-5_split-einsum.zip",
+            recommended: true
+        ),
+        CatalogModel(
+            id: "qwen25-15b-q4km",
+            name: "Qwen2.5-1.5B Instruct（Q4_K_M）",
+            kind: .llm,
+            detail: "对话推荐 · 中英双语 · 响应快",
+            sizeGB: 1.12,
+            url: URL(string: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf")!,
+            fileName: "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            recommended: true
+        ),
+        CatalogModel(
+            id: "qwen3-06b-q8",
+            name: "Qwen3-0.6B（Q8_0）",
+            kind: .llm,
+            detail: "轻量快速 · 老机型友好 · 支持思考模式",
+            sizeGB: 0.64,
+            url: URL(string: "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf")!,
+            fileName: "Qwen3-0.6B-Q8_0.gguf",
+            recommended: false
+        )
+    ]
+
+    static func model(id: String) -> CatalogModel? {
+        all.first { $0.id == id }
+    }
+
+    /// 按设置中的镜像替换下载主机（默认 huggingface.co）
+    static func downloadURL(for model: CatalogModel, mirror: String) -> URL {
+        let host = mirror.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty, host != "huggingface.co",
+              var comps = URLComponents(url: model.url, scheme: nil, resolvingAgainstBaseURL: false) else {
+            return model.url
+        }
+        comps.host = host
+        return comps.url ?? model.url
+    }
+}
