@@ -54,13 +54,32 @@ enum ModelCatalog {
         all.first { $0.id == id }
     }
 
+    /// 国内可用镜像预设
+    static let mirrorPresets: [(label: String, host: String)] = [
+        ("官方源", "huggingface.co"),
+        ("国内镜像", "hf-mirror.com")
+    ]
+
+    /// 把用户填写的镜像（可带 https:// 前缀与末尾斜杠）规整成纯主机名
+    static func normalizeHost(_ mirror: String) -> String {
+        var host = mirror.trimmingCharacters(in: .whitespacesAndNewlines)
+        if host.hasPrefix("https://") { host.removeFirst(8) }
+        if host.hasPrefix("http://") { host.removeFirst(7) }
+        while host.hasSuffix("/") { host.removeLast() }
+        if let slash = host.firstIndex(of: "/") {
+            host = String(host[host.startIndex..<slash])
+        }
+        return host
+    }
+
     /// 按设置中的镜像替换下载主机（默认 huggingface.co）
     static func downloadURL(for model: CatalogModel, mirror: String) -> URL {
-        let host = mirror.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = normalizeHost(mirror)
         guard !host.isEmpty, host != "huggingface.co",
               var comps = URLComponents(url: model.url, resolvingAgainstBaseURL: false) else {
             return model.url
         }
+        comps.scheme = "https"
         comps.host = host
         return comps.url ?? model.url
     }
