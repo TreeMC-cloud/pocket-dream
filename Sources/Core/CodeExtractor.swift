@@ -43,7 +43,6 @@ enum CodeExtractor {
                 } else {
                     inside = true
                     language = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                    // ```javascript title=xxx 这类描述，只取第一个词
                     language = language.components(separatedBy: .whitespaces).first ?? ""
                 }
                 continue
@@ -54,7 +53,6 @@ enum CodeExtractor {
             result.append(ExtractedCode(language: language, code: buffer.joined(separator: "\n")))
         }
 
-        // 没有任何代码块标记时，尝试直接识别裸 HTML
         if result.isEmpty {
             let lower = text.lowercased()
             if let range = lower.range(of: "<!doctype html") ?? lower.range(of: "<html") {
@@ -81,7 +79,6 @@ enum CodeExtractor {
         }
         if let js = all.first(where: { ["javascript", "js"].contains($0.language.lowercased()) }),
            js.code.count > 60 {
-            // 裸 JS 包一层网页壳，保证能直接跑
             let wrapped = """
             <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
             <style>html,body{margin:0;height:100%;background:#111;color:#eee;font-family:-apple-system}</style>
@@ -92,5 +89,22 @@ enum CodeExtractor {
             return ExtractedCode(language: "html", code: wrapped)
         }
         return nil
+    }
+
+    /// 把 tool / agent 代码块从展示文本里抹掉
+    static func strippingToolBlocks(_ text: String) -> String {
+        var out: [String] = []
+        var skipping = false
+        for line in text.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces).lowercased()
+                if !skipping, ["tool", "agent"].contains(lang) { skipping = true; continue }
+                if skipping { skipping = false; continue }
+            }
+            if !skipping { out.append(line) }
+        }
+        let joined = out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return joined.isEmpty ? "已经帮你做好了，点下面的运行按钮就能玩。" : joined
     }
 }

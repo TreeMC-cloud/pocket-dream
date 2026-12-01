@@ -151,15 +151,39 @@ final class ChatEngine: ObservableObject {
         }
 
         // Agent 能力：模型要求调工具，就真正执行，再把结果喂回去继续
-        let calls = agentMode ? AgentToolbox.parse(messages[messages.count - 1].text) : []
+        let lastIndex = messages.count - 1
+        let calls = agentMode ? AgentToolbox.parse(messages[lastIndex].text) : []
+        if !calls.isEmpty, step >= AgentToolbox.maxStepsPerTurn {
+            // 步数用完了：把裸露的工具代码块收掉，别让它糊在对话里
+            messages[lastIndex].text = CodeExtractor.strippingToolBlocks(messages[lastIndex].text)
+        }
         if !calls.isEmpty, step < AgentToolbox.maxStepsPerTurn {
             step += 1
+            var written: [String: String] = [:]
             for call in calls {
                 let result = AgentToolbox.run(call)
+                if call.name == "write_file",
+                   let path = call.args["path"] as? String,
+                   let content = call.args["content"] as? String {
+                    written[path] = content
+                }
                 let line = "\(call.displayTitle)"
                     + (call.displayDetail.isEmpty ? "" : " · \(call.displayDetail)")
                 messages.append(ChatMessage(role: .tool, text: line + "\n" + result))
             }
+
+            // 网页引用了同批次的 js/css，就内联成单文件，并直接运行给用户看
+            if let htmlPath = written.keys.first(where: { $0.lowercased().hasSuffix(".html") }),
+               let html = written[htmlPath] {
+                let inlined = AgentToolbox.inlining(html: html, siblings: written)
+                if inlined != html {
+                    AgentToolbox.overwrite(path: htmlPath, content: inlined)
+                    written[htmlPath] = inlined
+                }
+                AgentToolbox.openPreview(html: inlined)
+            }
+
+            messages[lastIndex].text = CodeExtractor.strippingToolBlocks(messages[lastIndex].text)
             messages.append(ChatMessage(role: .assistant, text: ""))
             startGeneration(corrective: false)
             return
