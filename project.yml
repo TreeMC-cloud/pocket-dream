@@ -57,6 +57,9 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSPhotoLibraryAddUsageDescription: 将生成的图片保存到你的相册
+        NSPhotoLibraryUsageDescription: 选择本机图片作为图生图的参考图
+        NSMicrophoneUsageDescription: 使用麦克风进行语音输入，本机识别，不上传音频
+        NSSpeechRecognitionUsageDescription: 使用离线语音识别把你说的话转成文字，音频不离开本机
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
