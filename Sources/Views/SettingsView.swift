@@ -18,6 +18,13 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("下载源", selection: $hfMirror) {
+                        ForEach(ModelCatalog.mirrorPresets, id: \.host) { preset in
+                            Text(preset.label).tag(preset.host)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
                     TextField("huggingface.co", text: $hfMirror)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -25,7 +32,7 @@ struct SettingsView: View {
                 } header: {
                     Text("模型下载源")
                 } footer: {
-                    Text("默认 huggingface.co。如网络受限可填镜像域名（例如 hf-mirror.com），仅替换主机名。")
+                    Text("国内网络建议选「国内镜像」，会走 hf-mirror.com 加速。也可以手填其他镜像域名，只替换主机名，路径与文件名不变。已开始的下载不受修改影响，下次下载生效。")
                 }
 
                 Section("存储") {

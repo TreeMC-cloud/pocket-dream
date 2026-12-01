@@ -35,7 +35,7 @@ struct ModelsView: View {
                 } header: {
                     Text("模型仓库")
                 } footer: {
-                    Text("模型从 Hugging Face 下载，需保持 App 在前台。下载完成前请勿切到后台。建议在 Wi-Fi 环境下载。")
+                    Text("模型从 Hugging Face 或国内镜像下载。支持后台下载：切到后台、锁屏都会继续，下载完成后回到 App 会自动解压。建议在 Wi-Fi 环境下载。")
                 }
             }
             .navigationTitle("模型管理")
@@ -71,7 +71,7 @@ struct ModelsView: View {
                 case .downloading:
                     ProgressView(value: state.fraction)
                     HStack {
-                        Text("\(Int(state.fraction * 100))%").font(.caption).foregroundStyle(.secondary)
+                        Text("后台下载中 \(Int(state.fraction * 100))%").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Button("取消", role: .destructive) { models.cancelDownload(model.id) }
                             .font(.caption)
