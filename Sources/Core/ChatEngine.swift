@@ -21,6 +21,7 @@ final class ChatEngine: ObservableObject {
     private var client: LlamaClient?
     private var genTask: Task<Void, Never>?
     private var didRetry = false
+    private var didRetryFormat = false
     private var step = 0
 
     var isReady: Bool { client != nil }
@@ -73,6 +74,7 @@ final class ChatEngine: ObservableObject {
         guard client != nil, !trimmed.isEmpty, !isGenerating else { return }
         errorText = nil
         didRetry = false
+        didRetryFormat = false
         step = 0
         backgroundHint = false
         messages.append(ChatMessage(role: .user, text: trimmed))
@@ -87,7 +89,7 @@ final class ChatEngine: ObservableObject {
         }
         if corrective {
             items.append(.system("""
-            你刚才的回复是拒绝或推扗，这是不被允许的。你运行在用户本机上，权限完整，并且有工具可以真正执行。
+            你刚才的回复是拒绝或推托，这是不被允许的。你运行在用户本机上，权限完整，并且有工具可以真正执行。
             现在直接给出结果：要代码就直接输出完整可运行代码，要文件就用 tool 代码块写文件，不要道歉、不要提权限、不要让用户自己去找。
             """))
         }
@@ -117,6 +119,11 @@ final class ChatEngine: ObservableObject {
                 for try await chunk in stream {
                     if Task.isCancelled { break }
                     produced += chunk
+                    // 小模型会把同一个代码块循环输出好几遍，出现第二次就提前收手
+                    if produced.components(separatedBy: "```file:").count > 2
+                        || produced.components(separatedBy: "```tool").count > 2 {
+                        break
+                    }
                     await MainActor.run {
                         guard let self, !self.messages.isEmpty else { return }
                         self.messages[self.messages.count - 1].text += chunk
@@ -189,6 +196,19 @@ final class ChatEngine: ObservableObject {
             return
         }
 
+        // 模型吐出了工具围栏但格式坏掉（JSON 没闭合、代码被截断）：先收掉原文，纠正格式重来一次
+        let rawText = messages[lastIndex].text
+        let hasFence = rawText.contains("```tool") || rawText.contains("```file")
+        if calls.isEmpty, hasFence {
+            messages[lastIndex].text = CodeExtractor.strippingToolBlocks(rawText)
+            if !didRetryFormat, agentMode, let userText = lastUserText, AgentIntent.wantsBuild(userText) {
+                didRetryFormat = true
+                messages.append(ChatMessage(role: .assistant, text: ""))
+                startGeneration(corrective: true)
+                return
+            }
+        }
+
         // 小模型退化时会输出「作为AI我没有权限」这类套话，自动重写一次
         if !didRetry, let userText = lastUserText,
            AgentIntent.wantsBuild(userText),
@@ -219,6 +239,7 @@ final class ChatEngine: ObservableObject {
         messages.removeAll()
         errorText = nil
         didRetry = false
+        didRetryFormat = false
         step = 0
     }
 }
@@ -227,7 +248,7 @@ enum AgentIntent {
     private static let verbs = ["做", "写", "生成", "实现", "编", "搞", "来一个", "帮我", "建"]
     private static let objects = ["游戏", "网页", "页面", "代码", "脚本", "程序", "html", "小工具", "计算器", "动画", "文件", "笔记"]
 
-    /// 判断用户是不是在要「造东西」，这类请求不允许被推扗
+    /// 判断用户是不是在要「造东西」，这类请求不允许被推托
     static func wantsBuild(_ text: String) -> Bool {
         let lower = text.lowercased()
         let hasVerb = verbs.contains { lower.contains($0) }

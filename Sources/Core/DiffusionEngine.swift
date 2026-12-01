@@ -21,6 +21,19 @@ struct GenerationParams {
     var startingImage: UIImage?
 }
 
+/// 跨线程带回底层报错，避免弱引用任务里悄悄吞掉
+final class ErrorBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var message: String?
+    func set(_ text: String) {
+        lock.lock(); message = text; lock.unlock()
+    }
+    func get() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return message
+    }
+}
+
 final class CancelFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false
@@ -50,7 +63,26 @@ final class DiffusionEngine: ObservableObject {
     @Published var loadElapsed = 0
 
     private var pipeline: StableDiffusionPipeline?
+    private var loadedModel: InstalledModel?
+    private var loadedUnits: MLComputeUnits = .cpuAndGPU
+    private var didAutoRetry = false
     private let cancelFlag = CancelFlag()
+
+    /// 模型目录里该有的东西，缺一样算没下完整
+    static func integrityProblem(_ url: URL) -> String? {
+        let fm = FileManager.default
+        let required = ["TextEncoder.mlmodelc", "Unet.mlmodelc", "VAEDecoder.mlmodelc", "VAEEncoder.mlmodelc"]
+        for name in required {
+            var isDir: ObjCBool = false
+            let path = url.appendingPathComponent(name).path
+            if !fm.fileExists(atPath: path, isDirectory: &isDir) || !isDir.boolValue {
+                return "缺少 \(name)"
+            }
+        }
+        let vocab = url.appendingPathComponent("vocab.json").path
+        if !fm.fileExists(atPath: vocab) { return "缺少 vocab.json" }
+        return nil
+    }
 
     var isReady: Bool { pipeline != nil }
 
@@ -83,6 +115,15 @@ final class DiffusionEngine: ObservableObject {
         }
 
         let url = model.resourceURL
+        if let problem = Self.integrityProblem(url) {
+            ticker.cancel()
+            isLoading = false
+            loadPhase = ""
+            UIApplication.shared.isIdleTimerDisabled = false
+            BackgroundTaskManager.shared.endAllowance()
+            errorText = "模型文件不完整（\(problem)），多半是下载或解压中断。到模型页删掉这套模型重新下载即可。"
+            return
+        }
         var lastError: Error?
         // 依次尝试：当前设定的一档 → 自动降级，避免一档失败就彻底卡死
         for units in Self.computeChain {
@@ -96,13 +137,16 @@ final class DiffusionEngine: ObservableObject {
                         controlNet: [],
                         configuration: config,
                         disableSafety: true,
-                        reduceMemory: true
+                        reduceMemory: false
                     )
                     try p.loadResources()
                     return p
                 }.value
                 pipeline = pipe
+                loadedModel = model
                 loadedModelID = model.id
+                loadedUnits = units
+                didAutoRetry = false
                 lastError = nil
                 break
             } catch {
@@ -120,6 +164,49 @@ final class DiffusionEngine: ObservableObject {
         if let lastError {
             errorText = "模型加载失败：\(lastError.localizedDescription)。到设置里把生图计算单元换成 GPU 或仅 CPU 再试。"
         }
+    }
+
+    private static func fallback(after units: MLComputeUnits) -> MLComputeUnits? {
+        switch units {
+        case .cpuAndGPU: return .cpuAndNeuralEngine
+        case .cpuAndNeuralEngine: return .cpuOnly
+        default: return nil
+        }
+    }
+
+    private func reload(with units: MLComputeUnits) async {
+        guard let model = loadedModel else { return }
+        pipeline?.unloadResources()
+        pipeline = nil
+        loadedModelID = nil
+        isLoading = true
+        loadPhase = "换用 \(Self.unitName(units)) 重试"
+        BackgroundTaskManager.shared.beginAllowance(name: "sd-reload")
+        let url = model.resourceURL
+        do {
+            let pipe = try await Task.detached(priority: .userInitiated) {
+                let config = MLModelConfiguration()
+                config.computeUnits = units
+                let p = try StableDiffusionPipeline(
+                    resourcesAt: url,
+                    controlNet: [],
+                    configuration: config,
+                    disableSafety: true,
+                    reduceMemory: false
+                )
+                try p.loadResources()
+                return p
+            }.value
+            pipeline = pipe
+            loadedUnits = units
+            loadedModelID = model.id
+            errorText = nil
+        } catch {
+            errorText = "换用 \(Self.unitName(units)) 也加载不了：\(error.localizedDescription)"
+        }
+        isLoading = false
+        loadPhase = ""
+        BackgroundTaskManager.shared.endAllowance()
     }
 
     private static var computeChain: [MLComputeUnits] {
@@ -144,7 +231,9 @@ final class DiffusionEngine: ObservableObject {
         cancelFlag.cancel()
         pipeline?.unloadResources()
         pipeline = nil
+        loadedModel = nil
         loadedModelID = nil
+        didAutoRetry = false
         resultImage = nil
     }
 
@@ -169,6 +258,7 @@ final class DiffusionEngine: ObservableObject {
         BackgroundTaskManager.shared.beginAllowance(name: "local-diffusion")
 
         let flag = cancelFlag
+        let box = ErrorBox()
         let seed: UInt32 = params.randomSeed ? UInt32.random(in: 0...UInt32.max) : params.seed
         let startCG = params.startingImage.flatMap { Self.resizeTo512($0).cgImage }
         let strength = Float(params.strength)
@@ -197,9 +287,7 @@ final class DiffusionEngine: ObservableObject {
                     return !flag.isCancelled
                 }
             } catch {
-                Task { @MainActor in
-                    self?.errorText = "生成失败：\(error.localizedDescription)"
-                }
+                box.set(error.localizedDescription)
                 return []
             }
         }.value
@@ -207,6 +295,20 @@ final class DiffusionEngine: ObservableObject {
         if let cg = images.first.flatMap({ $0 }) {
             resultImage = UIImage(cgImage: cg)
             lastPrompt = params.prompt
+        } else if let message = box.get(), !cancelFlag.isCancelled {
+            // 这一档算不出来（常见于该机型的 GPU / 神经网络引擎不认这个模型），自动换个计算单元再来一次
+            if !didAutoRetry, let next = Self.fallback(after: loadedUnits) {
+                didAutoRetry = true
+                isGenerating = false
+                UIApplication.shared.isIdleTimerDisabled = false
+                BackgroundTaskManager.shared.endAllowance()
+                await reload(with: next)
+                if pipeline != nil {
+                    await generate(params)
+                    return
+                }
+            }
+            errorText = "生成失败：\(message)\n建议：设置里把生图计算单元依次换成 GPU、CPU 再试；仍然失败就到模型页删掉模型重新下载。"
         } else if errorText == nil && !cancelFlag.isCancelled {
             errorText = "未产出图片（可能被安全过滤或中断）"
         }
