@@ -61,9 +61,10 @@ enum AgentToolbox {
         规则：
         - 路径一律相对 App 的 Documents 目录，例如 Games/snake.html、notes/todo.txt。
         - 网页类交付必须写成单个 html 文件，JavaScript 与 CSS 全部内联，禁止引用外部 .js / .css。
+        - 网页一律写成一个 .html 文件，不要把 JavaScript 单独存成 .js 再引用；路径不写扩展名时默认按 .html 处理。
         - 键盘事件必须用 function(e){...} 的形参 e，禁止使用全局 event。
         - 一个 tool 代码块里可以放多个 JSON，一行一个；也可以分多次，最多 4 步。
-        - 写完网页后不要再重复粘贴整段代码，只说一句文件位置和玩法。
+        - 写完文件后不要再重复粘贴整段代码，只说一句文件位置和玩法。
         """
     }
 
@@ -84,7 +85,47 @@ enum AgentToolbox {
             if let exist = best[path], ((exist.args["content"] as? String)?.count ?? 0) >= length { continue }
             best[path] = call
         }
-        return Array(best.values) + others
+        var merged = Array(best.values) + others
+        // 只给了路径没给正文（小模型常这么偷懒）：把全文里最大的一段代码补成正文
+        let fallbackBody = largestBody(in: text)
+        merged = merged.map { call in
+            guard call.name == "write_file" else { return call }
+            let body = (call.args["content"] as? String) ?? ""
+            guard body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let fallbackBody, fallbackBody.count > 100 else { return call }
+            var args = call.args
+            args["content"] = fallbackBody
+            return AgentToolCall(name: call.name, args: args)
+        }
+        return merged
+    }
+
+    /// 全文里最长的一段代码块正文，用于补齐缺 content 的写文件指令
+    private static func largestBody(in text: String) -> String? {
+        var best: String?
+        var buffer: [String] = []
+        var open = false
+        for line in text.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                if open {
+                    open = false
+                    let body = buffer.joined(separator: "\n")
+                    if body.count > (best?.count ?? 0) { best = body }
+                    buffer.removeAll()
+                } else {
+                    open = true
+                    buffer.removeAll()
+                }
+                continue
+            }
+            if open { buffer.append(line) }
+        }
+        if open {
+            let body = buffer.joined(separator: "\n")
+            if body.count > (best?.count ?? 0) { best = body }
+        }
+        return best
     }
 
     /// ```file: 路径 这种围栏直接当写文件指令，避免把整页代码塞进 JSON 双引号里
@@ -244,15 +285,20 @@ enum AgentToolbox {
     private static func resolve(_ path: String) -> URL? {
         guard let root else { return nil }
         let clean = path.replacingOccurrences(of: "~/", with: "")
-        guard !clean.contains("..") else { return nil }
+        guard !clean.contains(".."), !clean.hasPrefix("/") else { return nil }
         return root.appendingPathComponent(clean)
     }
 
     private static func writeFile(_ args: [String: Any]) -> String {
-        guard let path = args["path"] as? String,
+        guard var path = args["path"] as? String,
               let content = args["content"] as? String,
-              let url = resolve(path) else {
-            return "失败：缺少 path 或 content，或路径不合法"
+              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "失败：这次只给了路径、没有正文。请把代码正文放进 ```file: 路径 围栏里重写一次。"
+        }
+        // 路径没写扩展名时按网页处理，避免存成没法运行的无后缀文件
+        if (path as NSString).pathExtension.isEmpty { path += ".html" }
+        guard let url = resolve(path) else {
+            return "失败：路径不合法（不能包含 ..，也不能是绝对路径）"
         }
         let fm = FileManager.default
         do {

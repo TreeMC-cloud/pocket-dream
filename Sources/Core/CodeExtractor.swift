@@ -106,7 +106,6 @@ enum CodeExtractor {
             }
             if !skipping { out.append(line) }
         }
-        let joined = out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return joined.isEmpty ? "已经帮你做好了，点下面的运行按钮就能玩。" : joined
+        return out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
