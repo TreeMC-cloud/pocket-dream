@@ -5,15 +5,14 @@ on:
   push:
     branches: [main, master]
 
-# 新提交自动取消上一轮：只跑最新版本，不再排队
 concurrency:
   group: build-ipa-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: macos-15-intel
+    timeout-minutes: 40
     permissions:
       contents: write
     steps:
@@ -114,13 +113,6 @@ jobs:
           rm -f PocketDream-unsigned.ipa
           zip -qry PocketDream-unsigned.ipa Payload
           ls -lh PocketDream-unsigned.ipa
-
-      - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: PocketDream-unsigned-ipa
-          path: PocketDream-unsigned.ipa
-          if-no-files-found: error
 
       - name: Publish IPA to Release
         uses: softprops/action-gh-release@v2
