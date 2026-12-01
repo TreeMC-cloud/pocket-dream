@@ -38,7 +38,8 @@ jobs:
           xcodebuild -version | tee resolve.log
           xcodebuild -resolvePackageDependencies \
             -project PocketDream.xcodeproj \
-            -scheme PocketDream 2>&1 | tee -a resolve.log
+            -scheme PocketDream \
+            -skipMacroValidation 2>&1 | tee -a resolve.log
 
       - name: Build (unsigned)
         run: |
@@ -51,13 +52,14 @@ jobs:
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
+            CODE_SIGNING_ALLOWED=NO \
+            -skipMacroValidation 2>&1 | tee build.log
 
       - name: Publish failure logs
         if: failure()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-logs
+          tag_name: logs-${{ github.sha }}
           name: Build Logs (auto)
           prerelease: true
           files: "*.log"
