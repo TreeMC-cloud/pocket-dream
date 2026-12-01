@@ -50,7 +50,7 @@ jobs:
           if [ -z "$(find "$HOME/xcodegen" -type f -name xcodegen 2>/dev/null)" ]; then
             rm -rf "$HOME/xcodegen"
             curl -sSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
-            unzip -qo /tmp/xcodegen.zip -d "$HOME/xcodegen"
+            unzip -qo /tmp/xcodegen.zip -d "$HOME"
           fi
           BIN=$(find "$HOME/xcodegen" -type f -name xcodegen | head -1)
           echo "xcodegen bin = $BIN"
