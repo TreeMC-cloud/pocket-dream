@@ -91,7 +91,7 @@ enum CodeExtractor {
         return nil
     }
 
-    /// 把 tool / agent 代码块从展示文本里抹掉
+    /// 把 tool / agent / file 围栏从展示文本里抹掉
     static func strippingToolBlocks(_ text: String) -> String {
         var out: [String] = []
         var skipping = false
@@ -99,7 +99,9 @@ enum CodeExtractor {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") {
                 let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces).lowercased()
-                if !skipping, ["tool", "agent"].contains(lang) { skipping = true; continue }
+                let isTool = ["tool", "agent"].contains(lang)
+                    || lang.hasPrefix("file:") || lang.hasPrefix("file ") || lang.hasPrefix("write_file:")
+                if !skipping, isTool { skipping = true; continue }
                 if skipping { skipping = false; continue }
             }
             if !skipping { out.append(line) }

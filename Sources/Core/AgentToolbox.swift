@@ -39,9 +39,15 @@ enum AgentToolbox {
         """
         你拥有本机工具，可以真正动手完成任务，而不是只给建议。
 
-        需要动手时，输出一个独立代码块，语言名写 tool，内容是一行 JSON：
+        写文件时，用 file 围栏，路径写在开头，代码直接放下面，不要包成 JSON：
+        ```file: Games/game.html
+        <!doctype html>
+        ...
+        ```
+
+        其他操作需要动手时，输出 tool 代码块，内容是一行 JSON：
         ```tool
-        {"tool":"write_file","path":"Games/game.html","content":"<!doctype html>..."}
+        {"tool":"read_file","path":"Games/game.html"}
         ```
 
         可用工具：
@@ -62,9 +68,56 @@ enum AgentToolbox {
     }
 
     static func parse(_ text: String) -> [AgentToolCall] {
-        var calls: [AgentToolCall] = []
+        var all = fileBlocks(text)
         for block in toolBlocks(text) {
-            calls.append(contentsOf: objects(in: block))
+            all.append(contentsOf: objects(in: block))
+        }
+        // 小模型常把同一份文件重复输出多遍，同路径只保留内容最长的那份
+        var best: [String: AgentToolCall] = [:]
+        var others: [AgentToolCall] = []
+        for call in all {
+            guard call.name == "write_file", let path = call.args["path"] as? String else {
+                others.append(call)
+                continue
+            }
+            let length = (call.args["content"] as? String)?.count ?? 0
+            if let exist = best[path], ((exist.args["content"] as? String)?.count ?? 0) >= length { continue }
+            best[path] = call
+        }
+        return Array(best.values) + others
+    }
+
+    /// ```file: 路径 这种围栏直接当写文件指令，避免把整页代码塞进 JSON 双引号里
+    private static func fileBlocks(_ text: String) -> [AgentToolCall] {
+        var calls: [AgentToolCall] = []
+        var path: String?
+        var buffer: [String] = []
+        for line in text.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                if let p = path {
+                    if !buffer.isEmpty {
+                        calls.append(AgentToolCall(name: "write_file", args: ["path": p, "content": buffer.joined(separator: "\n")]))
+                    }
+                    path = nil
+                    buffer.removeAll()
+                } else {
+                    let info = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    let lower = info.lowercased()
+                    if lower.hasPrefix("file:") || lower.hasPrefix("file ") || lower.hasPrefix("write_file:") {
+                        if let cut = info.firstIndex(where: { $0 == ":" || $0 == " " }) {
+                            let p = String(info.dropFirst(info.distance(from: info.startIndex, to: cut) + 1))
+                                .trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+                            if !p.isEmpty { path = p }
+                        }
+                    }
+                }
+                continue
+            }
+            if path != nil { buffer.append(line) }
+        }
+        if let p = path, !buffer.isEmpty {
+            calls.append(AgentToolCall(name: "write_file", args: ["path": p, "content": buffer.joined(separator: "\n")]))
         }
         return calls
     }
