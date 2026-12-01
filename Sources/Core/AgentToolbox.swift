@@ -1,0 +1,177 @@
+import Foundation
+import UIKit
+
+/// 一次工具调用
+struct AgentToolCall: Identifiable {
+    let id = UUID()
+    let name: String
+    let args: [String: Any]
+
+    var displayTitle: String {
+        switch name {
+        case "write_file": return "写文件"
+        case "read_file": return "读文件"
+        case "list_files": return "列目录"
+        case "run_html": return "运行网页"
+        case "calc": return "计算"
+        case "now": return "取时间"
+        default: return name
+        }
+    }
+
+    var displayDetail: String {
+        if let p = args["path"] as? String { return p }
+        if let e = args["expr"] as? String { return e }
+        return ""
+    }
+}
+
+enum AgentNotification {
+    /// 工具执行过程中需要界面配合的动作，例如打开网页预览
+    static let openPreview = Notification.Name("pocketdream.agent.openPreview")
+}
+
+/// 本地 Agent 的工具箱：全部在本机沙盒内执行，不联网
+enum AgentToolbox {
+    static let maxStepsPerTurn = 4
+
+    static var guide: String {
+        """
+        你拥有本机工具，可以真正动手完成任务，而不是只给建议。
+
+        需要动手时，输出一个独立代码块，语言名写 tool，内容是一行 JSON：
+        ```tool
+        {"tool":"write_file","path":"Games/game.html","content":"<!doctype html>..."}
+        ```
+
+        可用工具：
+        1. write_file  {"tool":"write_file","path":"相对路径","content":"文件全文"}
+        2. read_file   {"tool":"read_file","path":"相对路径"}
+        3. list_files  {"tool":"list_files","path":"可选，目录名"}
+        4. run_html    {"tool":"run_html","path":"html 文件路径"}
+        5. calc        {"tool":"calc","expr":"1+2*3"}
+        6. now         {"tool":"now"}
+
+        规则：
+        - 路径一律相对 App 的 Documents 目录，例如 Games/snake.html、notes/todo.txt。
+        - 一次只发一个 tool 代码块，等工具结果返回后再决定下一步，最多 4 步。
+        - 做完后用一句话告诉用户结果和文件位置，不要重复粘贴整段代码。
+        - 纯问答不需要工具时，直接正常回答，不要输出 tool 代码块。
+        """
+    }
+
+    static func parse(_ text: String) -> [AgentToolCall] {
+        var calls: [AgentToolCall] = []
+        let lines = text.components(separatedBy: .newlines)
+        var buffer: [String] = []
+        var open = false
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces).lowercased()
+                if open {
+                    open = false
+                    if let call = decode(buffer.joined(separator: "\n")) { calls.append(call) }
+                    buffer.removeAll()
+                } else {
+                    open = (lang == "tool" || lang == "agent")
+                    buffer.removeAll()
+                }
+                continue
+            }
+            if open { buffer.append(line) }
+        }
+        return calls
+    }
+
+    private static func decode(_ raw: String) -> AgentToolCall? {
+        let body = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let name = obj["tool"] as? String ?? obj["name"] as? String else {
+            return nil
+        }
+        return AgentToolCall(name: name, args: obj)
+    }
+
+    static func run(_ call: AgentToolCall) -> String {
+        switch call.name {
+        case "write_file": return writeFile(call.args)
+        case "read_file": return readFile(call.args)
+        case "list_files": return listFiles(call.args)
+        case "run_html": return runHTML(call.args)
+        case "calc": return calc(call.args)
+        case "now": return DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .short)
+        default: return "未知工具：\(call.name)。可用工具：write_file / read_file / list_files / run_html / calc / now"
+        }
+    }
+
+    // MARK: - 沙盒
+
+    private static var root: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    }
+
+    private static func resolve(_ path: String) -> URL? {
+        guard let root else { return nil }
+        let clean = path.replacingOccurrences(of: "~/", with: "")
+        guard !clean.contains("..") else { return nil }
+        return root.appendingPathComponent(clean)
+    }
+
+    private static func writeFile(_ args: [String: Any]) -> String {
+        guard let path = args["path"] as? String,
+              let content = args["content"] as? String,
+              let url = resolve(path) else {
+            return "失败：缺少 path 或 content，或路径不合法"
+        }
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try content.write(to: url, atomically: true, encoding: .utf8)
+            return "成功：已写入 \(path)，\(content.utf8.count) 字节"
+        } catch {
+            return "失败：\(error.localizedDescription)"
+        }
+    }
+
+    private static func readFile(_ args: [String: Any]) -> String {
+        guard let path = args["path"] as? String, let url = resolve(path) else {
+            return "失败：路径不合法"
+        }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return "失败：读不到 \(path)"
+        }
+        return String(text.prefix(3000))
+    }
+
+    private static func listFiles(_ args: [String: Any]) -> String {
+        let dir = (args["path"] as? String) ?? ""
+        guard let url = resolve(dir) else { return "失败：路径不合法" }
+        let items = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        if items.isEmpty { return "目录为空：/\(dir)" }
+        return "包含：\n" + items.sorted().prefix(60).joined(separator: "\n")
+    }
+
+    private static func runHTML(_ args: [String: Any]) -> String {
+        guard let path = args["path"] as? String, let url = resolve(path),
+              let html = try? String(contentsOf: url, encoding: .utf8) else {
+            return "失败：读不到 \(String(describing: args["path"]))"
+        }
+        NotificationCenter.default.post(name: AgentNotification.openPreview, object: html)
+        return "成功：已在预览器打开 \(path)"
+    }
+
+    private static func calc(_ args: [String: Any]) -> String {
+        guard let expr = args["expr"] as? String else { return "失败：缺少 expr" }
+        let allowed = CharacterSet(charactersIn: "0123456789.+-*/()% ")
+        guard CharacterSet(charactersIn: expr).isSubset(of: allowed) else {
+            return "失败：表达式只支持数字和四则运算"
+        }
+        let exp = NSExpression(format: expr)
+        if let value = exp.expressionValue(with: nil, context: nil) {
+            return "\(value)"
+        }
+        return "失败：表达式无法计算"
+    }
+}
