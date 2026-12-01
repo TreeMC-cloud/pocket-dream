@@ -10,6 +10,11 @@ final class SpeechEngine: NSObject, ObservableObject {
     private let synthesizer = AVSpeechSynthesizer()
     @Published var isSpeaking = false
 
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
     var availableVoicesHint: String {
         let zh = AVSpeechSynthesisVoice(language: "zh-CN") != nil
         return zh ? "中文语音可用" : "未安装中文语音，可在系统设置中下载"
