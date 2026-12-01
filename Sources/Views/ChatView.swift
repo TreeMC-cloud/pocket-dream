@@ -10,6 +10,8 @@ struct ChatView: View {
     @State private var selectedID: String = ""
     @State private var input = ""
     @AppStorage("autoSpeak") private var autoSpeak = false
+    @State private var runningCode: ExtractedCode?
+    @AppStorage("agentMode") private var agentMode = true
 
     private var llmModels: [InstalledModel] {
         models.installed.filter { $0.kind == .llm }
@@ -55,6 +57,14 @@ struct ChatView: View {
                         .accessibilityLabel("自动朗读回复")
 
                         Button {
+                            agentMode.toggle()
+                        } label: {
+                            Image(systemName: agentMode ? "wand.and.stars" : "wand.and.stars.inverse")
+                                .foregroundStyle(agentMode ? Color.accentColor : Color.secondary)
+                        }
+                        .accessibilityLabel("Agent 模式")
+
+                        Button {
                             chat.clear()
                             speech.stopSpeaking()
                         } label: {
@@ -68,6 +78,17 @@ struct ChatView: View {
                 await loadSelected()
             }
             .keyboardDismissToolbar()
+            .sheet(item: $runningCode) { code in
+                CodeRunView(code: code)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AgentNotification.openPreview)) { note in
+                if let html = note.object as? String {
+                    runningCode = ExtractedCode(language: "html", code: html)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: BackgroundTaskManager.expiredNotice)) { _ in
+                chat.backgroundHint = true
+            }
             .onAppear {
                 if selectedID.isEmpty, let first = llmModels.first {
                     selectedID = first.id
@@ -103,7 +124,7 @@ struct ChatView: View {
                 .foregroundStyle(Color.accentColor)
             Text("还没有对话模型")
                 .font(.headline)
-            Text("下载一个 1.1GB 的本地对话模型，之后断网也能聊。")
+            Text("下载一个 1.1GB 的代码向模型，断网也能直接写代码、做小游戏并当场运行。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -162,6 +183,12 @@ struct ChatView: View {
                     .foregroundStyle(.red)
                     .padding(8)
             }
+            if chat.backgroundHint {
+                Text("后台宽限期已用完，回前台继续生成")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .padding(8)
+            }
             if let sErr = speech.speechError {
                 Text(sErr)
                     .font(.footnote)
@@ -192,31 +219,69 @@ struct ChatView: View {
     }
 
     private func bubble(_ msg: ChatMessage) -> some View {
-        HStack {
-            if msg.role == .user { Spacer(minLength: 40) }
-            Text(msg.text.isEmpty ? "…" : msg.text)
-                .textSelection(.enabled)
-                .padding(10)
-                .background(msg.role == .user ? Color.accentColor.opacity(0.85) : Color(.secondarySystemBackground))
-                .foregroundStyle(msg.role == .user ? Color.white : Color.primary)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .contextMenu {
-                    Button {
-                        UIPasteboard.general.string = msg.text
-                    } label: {
-                        Label("复制", systemImage: "doc.on.doc")
-                    }
-                    Button {
-                        if speech.isSpeaking {
-                            speech.stopSpeaking()
-                        } else {
-                            speech.speak(msg.text)
+        Group {
+            if msg.role == .tool {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "wrench.and.screwdriver.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(msg.text)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 0)
+                }
+                .padding(8)
+                .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+            } else {
+                HStack {
+                    if msg.role == .user { Spacer(minLength: 40) }
+                    Text(msg.text.isEmpty ? "…" : msg.text)
+                        .textSelection(.enabled)
+                        .padding(10)
+                        .background(msg.role == .user ? Color.accentColor.opacity(0.85) : Color(.secondarySystemBackground))
+                        .foregroundStyle(msg.role == .user ? Color.white : Color.primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = msg.text
+                            } label: {
+                                Label("复制", systemImage: "doc.on.doc")
+                            }
+                            Button {
+                                if speech.isSpeaking {
+                                    speech.stopSpeaking()
+                                } else {
+                                    speech.speak(msg.text)
+                                }
+                            } label: {
+                                Label(speech.isSpeaking ? "停止朗读" : "朗读这条", systemImage: "speaker.wave.2")
+                            }
+                            if let code = CodeExtractor.bestRunnable(in: msg.text) {
+                                Button {
+                                    runningCode = code
+                                } label: {
+                                    Label("运行这段代码", systemImage: "play.rectangle")
+                                }
+                            }
                         }
-                    } label: {
-                        Label(speech.isSpeaking ? "停止朗读" : "朗读这条", systemImage: "speaker.wave.2")
+                    if msg.role == .assistant {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !chat.isGenerating, let code = CodeExtractor.bestRunnable(in: msg.text) {
+                                Button {
+                                    runningCode = code
+                                } label: {
+                                    Label("运行", systemImage: "play.fill")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                            Spacer(minLength: 0)
+                        }
                     }
                 }
-            if msg.role == .assistant { Spacer(minLength: 40) }
+            }
         }
     }
 
@@ -236,7 +301,7 @@ struct ChatView: View {
             }
             .accessibilityLabel(speech.isRecording ? "停止语音输入" : "语音输入")
 
-            TextField("输入消息…", text: $input, axis: .vertical)
+            TextField(agentMode ? "要它做什么…" : "输入消息…", text: $input, axis: .vertical)
                 .lineLimit(1...4)
                 .textFieldStyle(.roundedBorder)
             if chat.isGenerating {

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var models: ModelStore
-    @AppStorage("systemPrompt") private var systemPrompt = "You are a helpful assistant."
+    @AppStorage("systemPrompt") private var systemPrompt = AppDefaults.systemPrompt
     @AppStorage("hfMirror") private var hfMirror = "huggingface.co"
 
     var body: some View {
@@ -10,11 +10,15 @@ struct SettingsView: View {
             Form {
                 Section {
                     TextField("系统提示词", text: $systemPrompt, axis: .vertical)
-                        .lineLimit(2...6)
+                        .lineLimit(2...8)
+                    Button("恢复默认提示词") {
+                        systemPrompt = AppDefaults.systemPrompt
+                    }
+                    .disabled(systemPrompt == AppDefaults.systemPrompt)
                 } header: {
                     Text("对话")
                 } footer: {
-                    Text("设定助手的人设与行为。修改后在下一轮对话生效。")
+                    Text("默认提示词已针对小模型优化：让它直接交付完整代码、做小游戏，并禁止「作为 AI 我没有权限」这类推扗。改坏了一键恢复。")
                 }
 
                 Section {
@@ -32,7 +36,24 @@ struct SettingsView: View {
                 } header: {
                     Text("模型下载源")
                 } footer: {
-                    Text("国内网络建议选「国内镜像」，会走 hf-mirror.com 加速。也可以手填其他镜像域名，只替换主机名，路径与文件名不变。已开始的下载不受修改影响，下次下载生效。")
+                    Text("国内网络建议选「国内镜像」，会走 hf-mirror.com 加速。也可以手填其他镜像域名，只替换主机名，路径与文件名不变。")
+                }
+
+                Section {
+                    LabeledContent("Agent 模式", value: "对话页右上角魔杖开关")
+                    LabeledContent("可用工具", value: "写文件 / 读文件 / 列目录 / 运行网页 / 计算 / 取时间")
+                    Text("开启后模型可以真正动手：把生成的网页写进沙盒并当场运行，不再只给建议。所有工具都在本机执行，不联网。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } header: {
+                    Text("Agent 能力")
+                }
+
+                Section {
+                    Text("后台下载：模型下载走系统后台通道，锁屏、切 App 都会继续。切回来自动续上进度。")
+                    Text("后台生成：切走后系统给约 30 秒宽限，短回复通常能跑完；长任务请留在前台。另外已提交后台处理任务，充电空闲时系统可能唤醒 App 收尾。")
+                    Text("iOS 不允许神经网络长时间在后台跑，这是系统限制，不是 App 偷懒。")
+                } header: {
+                    Text("后台运行")
                 }
 
                 Section("存储") {
@@ -47,12 +68,12 @@ struct SettingsView: View {
                 }
 
                 Section("关于") {
-                    LabeledContent("版本", value: "0.1.0")
+                    LabeledContent("版本", value: "0.2.0")
                     LabeledContent("生图引擎", value: "Apple CoreML · ANE")
                     LabeledContent("对话引擎", value: "llama.cpp · Metal")
                     Text("Pocket Dream：本地离线 AI 工作台。生图能力参考 local-dream，合体形态参考 omni-pocket。全部推理在本机完成，不上传任何数据。")
                         .font(.caption).foregroundStyle(.secondary)
-                    Text("注意：生成期间请保持 App 在前台，切后台会被系统挂起。")
+                    Text("提示：生图这类长任务仍建议留在前台，切后台只保证约 30 秒宽限。")
                         .font(.caption).foregroundStyle(.orange)
                 }
             }
