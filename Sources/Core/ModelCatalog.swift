@@ -29,14 +29,44 @@ enum ModelCatalog {
             recommended: true
         ),
         CatalogModel(
+            id: "qwen25-coder-15b-q4km",
+            name: "Qwen2.5-Coder-1.5B（Q4_K_M）",
+            kind: .llm,
+            detail: "写代码 / 做小游戏首选 · 中文流畅 · 体积小",
+            sizeGB: 1.12,
+            url: URL(string: "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf")!,
+            fileName: "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+            recommended: true
+        ),
+        CatalogModel(
             id: "qwen25-15b-q4km",
             name: "Qwen2.5-1.5B Instruct（Q4_K_M）",
             kind: .llm,
-            detail: "对话推荐 · 中英双语 · 响应快",
+            detail: "通用对话 · 中英双语 · 响应快",
             sizeGB: 1.12,
             url: URL(string: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf")!,
             fileName: "qwen2.5-1.5b-instruct-q4_k_m.gguf",
-            recommended: true
+            recommended: false
+        ),
+        CatalogModel(
+            id: "qwen25-coder-3b-q4km",
+            name: "Qwen2.5-Coder-3B（Q4_K_M）",
+            kind: .llm,
+            detail: "代码能力更强 · 需 8GB 内存机型",
+            sizeGB: 2.1,
+            url: URL(string: "https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/qwen2.5-coder-3b-instruct-q4_k_m.gguf")!,
+            fileName: "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+            recommended: false
+        ),
+        CatalogModel(
+            id: "qwen25-3b-q4km",
+            name: "Qwen2.5-3B Instruct（Q4_K_M）",
+            kind: .llm,
+            detail: "对话更聪明 · 需 8GB 内存机型",
+            sizeGB: 2.1,
+            url: URL(string: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf")!,
+            fileName: "qwen2.5-3b-instruct-q4_k_m.gguf",
+            recommended: false
         ),
         CatalogModel(
             id: "qwen3-06b-q8",

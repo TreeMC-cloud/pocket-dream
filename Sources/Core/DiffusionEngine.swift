@@ -90,6 +90,7 @@ final class DiffusionEngine: ObservableObject {
 
     func cancel() {
         cancelFlag.cancel()
+        BackgroundTaskManager.shared.endAllowance()
     }
 
     func generate(_ params: GenerationParams) async {
@@ -105,6 +106,7 @@ final class DiffusionEngine: ObservableObject {
         resultImage = nil
         cancelFlag.reset()
         UIApplication.shared.isIdleTimerDisabled = true
+        BackgroundTaskManager.shared.beginAllowance(name: "local-diffusion")
 
         let flag = cancelFlag
         let seed: UInt32 = params.randomSeed ? UInt32.random(in: 0...UInt32.max) : params.seed
@@ -150,6 +152,7 @@ final class DiffusionEngine: ObservableObject {
         }
         isGenerating = false
         UIApplication.shared.isIdleTimerDisabled = false
+        BackgroundTaskManager.shared.endAllowance()
     }
 
     nonisolated private static func resizeTo512(_ image: UIImage) -> UIImage {

@@ -3,7 +3,7 @@ import LocalLLMClient
 import LocalLLMClientLlama
 
 struct ChatMessage: Identifiable, Equatable {
-    enum Role: Equatable { case user, assistant }
+    enum Role: Equatable { case user, assistant, tool }
     let id = UUID()
     var role: Role
     var text: String
@@ -16,15 +16,27 @@ final class ChatEngine: ObservableObject {
     @Published var isGenerating = false
     @Published var loadedModelID: String?
     @Published var errorText: String?
+    @Published var backgroundHint = false
 
     private var client: LlamaClient?
     private var genTask: Task<Void, Never>?
+    private var didRetry = false
+    private var step = 0
 
     var isReady: Bool { client != nil }
 
+    private var agentMode: Bool {
+        let stored = UserDefaults.standard.object(forKey: "agentMode") as? Bool
+        return stored ?? true
+    }
+
     var systemPrompt: String {
-        let saved = UserDefaults.standard.string(forKey: "systemPrompt") ?? ""
-        return saved.isEmpty ? "You are a helpful assistant." : saved
+        let saved = (UserDefaults.standard.string(forKey: "systemPrompt") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if saved.isEmpty || saved == AppDefaults.legacySystemPrompt {
+            return AppDefaults.systemPrompt
+        }
+        return saved
     }
 
     func load(_ model: InstalledModel) async {
@@ -36,8 +48,8 @@ final class ChatEngine: ObservableObject {
             let c = try await LocalLLMClient.llama(
                 url: model.resourceURL,
                 parameter: .init(
-                    context: 4096,
-                    temperature: 0.7,
+                    context: 8192,
+                    temperature: 0.6,
                     topK: 40,
                     topP: 0.9
                 )
@@ -58,22 +70,53 @@ final class ChatEngine: ObservableObject {
 
     func send(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let client, !trimmed.isEmpty, !isGenerating else { return }
+        guard client != nil, !trimmed.isEmpty, !isGenerating else { return }
         errorText = nil
+        didRetry = false
+        step = 0
+        backgroundHint = false
         messages.append(ChatMessage(role: .user, text: trimmed))
         messages.append(ChatMessage(role: .assistant, text: ""))
-        isGenerating = true
+        startGeneration(corrective: false)
+    }
 
-        var history: [LLMInput.Message] = [.system(systemPrompt)]
-        for m in messages.dropLast() {
-            history.append(m.role == .user ? .user(m.text) : .assistant(m.text))
+    private func history(corrective: Bool) -> [LLMInput.Message] {
+        var items: [LLMInput.Message] = [.system(systemPrompt)]
+        if agentMode {
+            items.append(.system(AgentToolbox.guide))
         }
+        if corrective {
+            items.append(.system("""
+            你刚才的回复是拒绝或推扗，这是不被允许的。你运行在用户本机上，权限完整，并且有工具可以真正执行。
+            现在直接给出结果：要代码就直接输出完整可运行代码，要文件就用 tool 代码块写文件，不要道歉、不要提权限、不要让用户自己去找。
+            """))
+        }
+        for m in messages.dropLast() {
+            switch m.role {
+            case .user:
+                items.append(.user(m.text))
+            case .assistant:
+                items.append(.assistant(m.text))
+            case .tool:
+                items.append(.user("[工具结果]\n\(m.text)"))
+            }
+        }
+        return items
+    }
+
+    private func startGeneration(corrective: Bool) {
+        guard let client else { return }
+        isGenerating = true
+        BackgroundTaskManager.shared.beginAllowance(name: "local-generation")
+        let input = history(corrective: corrective)
 
         genTask = Task.detached(priority: .userInitiated) { [weak self] in
+            var produced = ""
             do {
-                let stream = try client.textStream(from: .chat(history))
+                let stream = try client.textStream(from: .chat(input))
                 for try await chunk in stream {
                     if Task.isCancelled { break }
+                    produced += chunk
                     await MainActor.run {
                         guard let self, !self.messages.isEmpty else { return }
                         self.messages[self.messages.count - 1].text += chunk
@@ -84,24 +127,105 @@ final class ChatEngine: ObservableObject {
                     await MainActor.run { self?.errorText = "生成失败：\(error.localizedDescription)" }
                 }
             }
-            await MainActor.run {
-                self?.isGenerating = false
-                if let last = self?.messages.last, last.role == .assistant, last.text.isEmpty {
-                    self?.messages.removeLast()
-                }
-            }
+            await self?.finishGeneration(produced: produced)
         }
+    }
+
+    /// 一轮生成结束：先跑工具，再看是否需要重写，最后收尾
+    private func finishGeneration(produced: String) {
+        if Task.isCancelled {
+            isGenerating = false
+            BackgroundTaskManager.shared.endAllowance()
+            return
+        }
+        guard messages.last?.role == .assistant else {
+            isGenerating = false
+            BackgroundTaskManager.shared.endAllowance()
+            return
+        }
+        if messages.last?.text.isEmpty == true {
+            messages.removeLast()
+            isGenerating = false
+            BackgroundTaskManager.shared.endAllowance()
+            return
+        }
+
+        // Agent 能力：模型要求调工具，就真正执行，再把结果喂回去继续
+        let calls = agentMode ? AgentToolbox.parse(messages[messages.count - 1].text) : []
+        if !calls.isEmpty, step < AgentToolbox.maxStepsPerTurn {
+            step += 1
+            for call in calls {
+                let result = AgentToolbox.run(call)
+                let line = "\(call.displayTitle)"
+                    + (call.displayDetail.isEmpty ? "" : " · \(call.displayDetail)")
+                messages.append(ChatMessage(role: .tool, text: line + "\n" + result))
+            }
+            messages.append(ChatMessage(role: .assistant, text: ""))
+            startGeneration(corrective: false)
+            return
+        }
+
+        // 小模型退化时会输出「作为AI我没有权限」这类套话，自动重写一次
+        if !didRetry, let userText = lastUserText,
+           AgentIntent.wantsBuild(userText),
+           RefusalGuard.looksLikeRefusal(produced) {
+            didRetry = true
+            messages[messages.count - 1].text = ""
+            startGeneration(corrective: true)
+            return
+        }
+
+        isGenerating = false
+        BackgroundTaskManager.shared.endAllowance()
+    }
+
+    private var lastUserText: String? {
+        messages.last(where: { $0.role == .user })?.text
     }
 
     func stop() {
         genTask?.cancel()
         genTask = nil
         isGenerating = false
+        BackgroundTaskManager.shared.endAllowance()
     }
 
     func clear() {
         stop()
         messages.removeAll()
         errorText = nil
+        didRetry = false
+        step = 0
+    }
+}
+
+enum AgentIntent {
+    private static let verbs = ["做", "写", "生成", "实现", "编", "搞", "来一个", "帮我", "建"]
+    private static let objects = ["游戏", "网页", "页面", "代码", "脚本", "程序", "html", "小工具", "计算器", "动画", "文件", "笔记"]
+
+    /// 判断用户是不是在要「造东西」，这类请求不允许被推扗
+    static func wantsBuild(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let hasVerb = verbs.contains { lower.contains($0) }
+        let hasObject = objects.contains { lower.contains($0) }
+        return hasObject && (hasVerb || lower.contains("?"))
+    }
+}
+
+enum RefusalGuard {
+    private static let markers = [
+        "作为一个ai", "作为ai", "我是一个ai", "我只是一个语言模型", "我只是一个ai",
+        "我没有权限", "没有权限访问", "无法访问或生成", "不能直接为您", "不能为你",
+        "无法为您创建", "无法为你创建", "不能生成游戏", "对不起，我", "抱歉，我",
+        "建议您咨询", "建议您搜索", "我无法完成", "超出我的能力", "as an ai"
+    ]
+
+    /// 夹杂拒绝话术且没有实际代码产出，判为退化
+    static func looksLikeRefusal(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let hasMarker = markers.contains { lower.contains($0) }
+        guard hasMarker else { return false }
+        let hasCode = lower.contains("```") || lower.contains("<html") || lower.contains("<script")
+        return !hasCode
     }
 }
