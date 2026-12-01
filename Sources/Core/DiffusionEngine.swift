@@ -46,6 +46,8 @@ final class DiffusionEngine: ObservableObject {
     @Published var errorText: String?
     @Published var resultImage: UIImage?
     @Published var lastPrompt = ""
+    @Published var loadPhase = ""
+    @Published var loadElapsed = 0
 
     private var pipeline: StableDiffusionPipeline?
     private let cancelFlag = CancelFlag()
@@ -53,31 +55,89 @@ final class DiffusionEngine: ObservableObject {
     var isReady: Bool { pipeline != nil }
 
     func load(_ model: InstalledModel) async {
-        guard model.kind == .diffusion, loadedModelID != model.id else { return }
+        guard model.kind == .diffusion else { return }
+        if loadedModelID == model.id, pipeline != nil { return }
+        guard !isLoading else { return }
         unload()
         isLoading = true
         errorText = nil
-        let url = model.resourceURL
-        do {
-            let pipe = try await Task.detached(priority: .userInitiated) {
-                let config = MLModelConfiguration()
-                config.computeUnits = .cpuAndNeuralEngine
-                let p = try StableDiffusionPipeline(
-                    resourcesAt: url,
-                    controlNet: [],
-                    configuration: config,
-                    disableSafety: true,
-                    reduceMemory: true
-                )
-                try p.loadResources()
-                return p
-            }.value
-            pipeline = pipe
-            loadedModelID = model.id
-        } catch {
-            errorText = "模型加载失败：\(error.localizedDescription)"
+        loadElapsed = 0
+        loadPhase = "准备模型文件"
+        UIApplication.shared.isIdleTimerDisabled = true
+        BackgroundTaskManager.shared.beginAllowance(name: "sd-load")
+
+        let started = Date()
+        let ticker = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self, self.isLoading else { break }
+                self.loadElapsed = Int(Date().timeIntervalSince(started))
+                if self.loadElapsed < 5 {
+                    self.loadPhase = "准备模型文件"
+                } else if self.loadElapsed < 20 {
+                    self.loadPhase = "载入权重到内存"
+                } else {
+                    self.loadPhase = "首次加载需在本机编译神经网络，这一步最慢，请保持前台"
+                }
+            }
         }
+
+        let url = model.resourceURL
+        var lastError: Error?
+        // 依次尝试：当前设定的一档 → 自动降级，避免一档失败就彻底卡死
+        for units in Self.computeChain {
+            do {
+                loadPhase = "使用 \(Self.unitName(units)) 加载"
+                let pipe = try await Task.detached(priority: .userInitiated) {
+                    let config = MLModelConfiguration()
+                    config.computeUnits = units
+                    let p = try StableDiffusionPipeline(
+                        resourcesAt: url,
+                        controlNet: [],
+                        configuration: config,
+                        disableSafety: true,
+                        reduceMemory: true
+                    )
+                    try p.loadResources()
+                    return p
+                }.value
+                pipeline = pipe
+                loadedModelID = model.id
+                lastError = nil
+                break
+            } catch {
+                lastError = error
+                continue
+            }
+        }
+
+        ticker.cancel()
         isLoading = false
+        loadPhase = ""
+        UIApplication.shared.isIdleTimerDisabled = false
+        BackgroundTaskManager.shared.endAllowance()
+
+        if let lastError {
+            errorText = "模型加载失败：\(lastError.localizedDescription)。到设置里把生图计算单元换成 GPU 或仅 CPU 再试。"
+        }
+    }
+
+    private static var computeChain: [MLComputeUnits] {
+        switch UserDefaults.standard.string(forKey: "sdComputeUnit") ?? "gpu" {
+        case "ane": return [.cpuAndNeuralEngine, .cpuAndGPU]
+        case "gpu": return [.cpuAndGPU, .cpuAndNeuralEngine, .cpuOnly]
+        case "cpu": return [.cpuOnly]
+        default: return [.cpuAndNeuralEngine, .cpuAndGPU, .cpuOnly]
+        }
+    }
+
+    private static func unitName(_ units: MLComputeUnits) -> String {
+        switch units {
+        case .cpuAndNeuralEngine: return "神经网络引擎"
+        case .cpuAndGPU: return "GPU"
+        case .cpuOnly: return "CPU"
+        default: return "默认"
+        }
     }
 
     func unload() {

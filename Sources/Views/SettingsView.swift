@@ -4,6 +4,7 @@ struct SettingsView: View {
     @EnvironmentObject private var models: ModelStore
     @AppStorage("systemPrompt") private var systemPrompt = AppDefaults.systemPrompt
     @AppStorage("hfMirror") private var hfMirror = "huggingface.co"
+    @AppStorage("sdComputeUnit") private var sdComputeUnit = "gpu"
 
     var body: some View {
         NavigationStack {
@@ -40,6 +41,19 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("生图计算单元", selection: $sdComputeUnit) {
+                        Text("GPU（推荐）").tag("gpu")
+                        Text("神经网络引擎").tag("ane")
+                        Text("仅 CPU").tag("cpu")
+                        Text("自动降级").tag("auto")
+                    }
+                    Text("模型加载卡住或报错时换一档再试。GPU 加载最稳，神经网络引擎出图最快但首次编译慢。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } header: {
+                    Text("生图加载")
+                }
+
+                Section {
                     LabeledContent("Agent 模式", value: "对话页右上角魔杖开关")
                     LabeledContent("可用工具", value: "写文件 / 读文件 / 列目录 / 运行网页 / 计算 / 取时间")
                     Text("开启后模型可以真正动手：把生成的网页写进沙盒并当场运行，不再只给建议。所有工具都在本机执行，不联网。")
@@ -69,7 +83,7 @@ struct SettingsView: View {
 
                 Section("关于") {
                     LabeledContent("版本", value: "0.2.0")
-                    LabeledContent("生图引擎", value: "Apple CoreML · ANE")
+                    LabeledContent("生图引擎", value: "Apple CoreML · ANE/GPU 可选")
                     LabeledContent("对话引擎", value: "llama.cpp · Metal")
                     Text("Pocket Dream：本地离线 AI 工作台。生图能力参考 local-dream，合体形态参考 omni-pocket。全部推理在本机完成，不上传任何数据。")
                         .font(.caption).foregroundStyle(.secondary)
