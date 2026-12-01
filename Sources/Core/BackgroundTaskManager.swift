@@ -10,6 +10,10 @@ final class BackgroundTaskManager {
 
     private var allowanceID: UIBackgroundTaskIdentifier = .invalid
     private var registered = false
+    private var renewTimer: Timer?
+    private var renewStarted: Date?
+    /// iOS 只给几十秒，靠连续续期把一次生图跑完，总时长封顶约 150 秒
+    private let renewLimit: TimeInterval = 150
 
     var isHolding: Bool { allowanceID != .invalid }
 
@@ -39,14 +43,41 @@ final class BackgroundTaskManager {
     /// 开始一段长任务（生成、解压）：向系统申请切后台后的继续执行时间
     func beginAllowance(name: String) {
         guard allowanceID == .invalid else { return }
-        allowanceID = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
-            // 宽限期结束：立刻收尾，避免被强杀
-            self?.endAllowance()
-            NotificationCenter.default.post(name: Self.expiredNotice, object: nil)
+        renewStarted = Date()
+        requestOne(name: name)
+        renewTimer?.invalidate()
+        renewTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.renew(name: name) }
         }
     }
 
+    private func requestOne(name: String) {
+        allowanceID = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            Task { @MainActor in
+                // 宽限期结束：立刻收尾，避免被强杀
+                self?.endAllowance()
+                NotificationCenter.default.post(name: Self.expiredNotice, object: nil)
+            }
+        }
+    }
+
+    private func renew(name: String) {
+        guard let started = renewStarted, allowanceID != .invalid else { return }
+        guard Date().timeIntervalSince(started) < renewLimit else {
+            renewTimer?.invalidate()
+            renewTimer = nil
+            return
+        }
+        // 先申请新的再释放旧的，中间不留空档
+        let old = allowanceID
+        requestOne(name: name)
+        if old != .invalid { UIApplication.shared.endBackgroundTask(old) }
+    }
+
     func endAllowance() {
+        renewTimer?.invalidate()
+        renewTimer = nil
+        renewStarted = nil
         guard allowanceID != .invalid else { return }
         UIApplication.shared.endBackgroundTask(allowanceID)
         allowanceID = .invalid

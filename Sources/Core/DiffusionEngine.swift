@@ -66,7 +66,42 @@ final class DiffusionEngine: ObservableObject {
     private var loadedModel: InstalledModel?
     private var loadedUnits: MLComputeUnits = .cpuAndGPU
     private var didAutoRetry = false
+    private var interrupted = false
+    private var backgrounded = false
+    private var lastAttempt: GenerationParams?
     private let cancelFlag = CancelFlag()
+
+    init() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.backgrounded = true
+                BackgroundTaskManager.shared.scheduleProcessing()
+            }
+        }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.backgrounded = false
+                await self?.resumeIfNeeded()
+            }
+        }
+        center.addObserver(forName: BackgroundTaskManager.expiredNotice, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isGenerating else { return }
+                // 系统收回后台时间：把这一轮标记为被打断，回前台自动续上
+                self.interrupted = true
+                self.cancelFlag.cancel()
+                self.errorText = "系统暂停了后台计算，回到 App 会自动接着算。"
+            }
+        }
+    }
+
+    /// 回前台时，若上一轮是被系统打断的，就用同样的参数重新跑一次
+    func resumeIfNeeded() async {
+        guard interrupted, !isGenerating, pipeline != nil, let params = lastAttempt else { return }
+        interrupted = false
+        await generate(params)
+    }
 
     /// 模型目录里该有的东西，缺一样算没下完整
     static func integrityProblem(_ url: URL) -> String? {
@@ -249,6 +284,7 @@ final class DiffusionEngine: ObservableObject {
             return
         }
         isGenerating = true
+        lastAttempt = params
         progress = 0
         stepText = ""
         errorText = nil
@@ -295,6 +331,8 @@ final class DiffusionEngine: ObservableObject {
         if let cg = images.first.flatMap({ $0 }) {
             resultImage = UIImage(cgImage: cg)
             lastPrompt = params.prompt
+            lastAttempt = nil
+            interrupted = false
         } else if let message = box.get(), !cancelFlag.isCancelled {
             // 这一档算不出来（常见于该机型的 GPU / 神经网络引擎不认这个模型），自动换个计算单元再来一次
             if !didAutoRetry, let next = Self.fallback(after: loadedUnits) {
@@ -310,7 +348,12 @@ final class DiffusionEngine: ObservableObject {
             }
             errorText = "生成失败：\(message)\n建议：设置里把生图计算单元依次换成 GPU、CPU 再试；仍然失败就到模型页删掉模型重新下载。"
         } else if errorText == nil && !cancelFlag.isCancelled {
-            errorText = "未产出图片（可能被安全过滤或中断）"
+            if backgrounded {
+                interrupted = true
+                errorText = "切到后台被系统暂停了，回到 App 会自动接着算。"
+            } else {
+                errorText = "未产出图片（可能被安全过滤或中断）"
+            }
         }
         isGenerating = false
         UIApplication.shared.isIdleTimerDisabled = false
