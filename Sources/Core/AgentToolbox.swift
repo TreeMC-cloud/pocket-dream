@@ -61,10 +61,10 @@ enum AgentToolbox {
         规则：
         - 路径一律相对 App 的 Documents 目录，例如 Games/snake.html、notes/todo.txt。
         - 网页类交付必须写成单个 html 文件，JavaScript 与 CSS 全部内联，禁止引用外部 .js / .css。
-        - 网页一律写成一个 .html 文件，不要把 JavaScript 单独存成 .js 再引用；路径不写扩展名时默认按 .html 处理。
         - 键盘事件必须用 function(e){...} 的形参 e，禁止使用全局 event。
         - 一个 tool 代码块里可以放多个 JSON，一行一个；也可以分多次，最多 4 步。
-        - 写完文件后不要再重复粘贴整段代码，只说一句文件位置和玩法。
+        - 网页一律写成一个 .html 文件，不要把 JavaScript 单独存成 .js 再引用；路径不写扩展名时默认按 .html 处理。
+        - 写完网页后不要再重复粘贴整段代码，只说一句文件位置和玩法。
         """
     }
 
@@ -285,7 +285,7 @@ enum AgentToolbox {
     private static func resolve(_ path: String) -> URL? {
         guard let root else { return nil }
         let clean = path.replacingOccurrences(of: "~/", with: "")
-        guard !clean.contains(".."), !clean.hasPrefix("/") else { return nil }
+        guard !clean.contains("..") else { return nil }
         return root.appendingPathComponent(clean)
     }
 
@@ -331,7 +331,7 @@ enum AgentToolbox {
     private static func runHTML(_ args: [String: Any]) -> String {
         guard let path = args["path"] as? String, let url = resolve(path),
               let html = try? String(contentsOf: url, encoding: .utf8) else {
-            return "失败：读不到 \(String(describing: args["path"]))"
+            return "失败：读不到 \(String(describing: args["path"])))"
         }
         NotificationCenter.default.post(name: AgentNotification.openPreview, object: html)
         return "成功：已在预览器打开 \(path)"
