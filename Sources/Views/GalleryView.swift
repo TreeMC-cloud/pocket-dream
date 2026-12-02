@@ -58,6 +58,7 @@ private struct DetailSheet: View {
     let item: GalleryItem
     @EnvironmentObject private var gallery: ImageStore
     @Environment(\.dismiss) private var dismiss
+    @State private var photoToast: String?
 
     var body: some View {
         NavigationStack {
@@ -70,9 +71,18 @@ private struct DetailSheet: View {
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                         HStack {
                             Button {
-                                gallery.saveToPhotos(img)
+                                Task {
+                                    switch await gallery.saveToPhotos(img) {
+                                    case .success:
+                                        photoToast = "已保存到相册"
+                                    case .denied:
+                                        photoToast = "相册权限未开启，请到系统设置中允许添加照片"
+                                    case .failed(let msg):
+                                        photoToast = "保存失败：\(msg)"
+                                    }
+                                }
                             } label: {
-                                Label("保存到系统相册", systemImage: "square.and.arrow.down")
+                                Label("存到相册", systemImage: "square.and.arrow.down")
                             }
                             ShareLink(item: Image(uiImage: img),
                                       preview: SharePreview("生成图片", image: Image(uiImage: img))) {
@@ -104,6 +114,25 @@ private struct DetailSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let photoToast {
+                Text(photoToast)
+                    .font(.footnote)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.black.opacity(0.06)))
+                    .padding(.bottom, 26)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .onChange(of: photoToast) { _, value in
+            guard value != nil else { return }
+            Task {
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                withAnimation(.easeOut(duration: 0.2)) { photoToast = nil }
             }
         }
     }
