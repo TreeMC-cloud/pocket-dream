@@ -117,7 +117,7 @@ final class SpeechEngine: NSObject, ObservableObject {
                     }
                     if let error, self.isRecording {
                         let ns = error as NSError
-                        if ns.code != 216 && ns.code != 203 {
+                        if ns.code != 216 && ns.code != 203 { // 忽略取消类错误
                             self.speechError = "识别中断：\(error.localizedDescription)"
                             self.stopDictation()
                         }

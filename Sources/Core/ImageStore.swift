@@ -1,5 +1,13 @@
 import Foundation
 import UIKit
+import Photos
+
+/// 保存到系统相册的结果，供调用方给出对应的中文提示
+enum PhotoSaveResult {
+    case success
+    case denied
+    case failed(String)
+}
 
 struct GalleryItem: Identifiable, Hashable {
     let id: String
@@ -62,8 +70,31 @@ final class ImageStore: ObservableObject {
         refresh()
     }
 
-    func saveToPhotos(_ image: UIImage) {
-        UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+    /// 保存图片到系统相册（add-only 权限），返回结果供 UI 提示
+    func saveToPhotos(_ image: UIImage) async -> PhotoSaveResult {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        switch status {
+        case .authorized, .limited:
+            return await Self.performSave(image)
+        case .denied, .restricted, .notDetermined:
+            return .denied
+        @unknown default:
+            return .denied
+        }
+    }
+
+    private static func performSave(_ image: UIImage) async -> PhotoSaveResult {
+        await withCheckedContinuation { cont in
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }, completionHandler: { success, error in
+                if success {
+                    cont.resume(returning: .success)
+                } else {
+                    cont.resume(returning: .failed(error?.localizedDescription ?? "未知错误"))
+                }
+            })
+        }
     }
 
     private struct Meta: Codable {

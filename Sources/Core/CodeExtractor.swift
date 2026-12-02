@@ -106,6 +106,7 @@ enum CodeExtractor {
             }
             if !skipping { out.append(line) }
         }
-        return out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let joined = out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return joined
     }
 }

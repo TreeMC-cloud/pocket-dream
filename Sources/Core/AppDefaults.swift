@@ -1,6 +1,10 @@
 import Foundation
 
 enum AppDefaults {
+    /// 上下文长度可选值与默认值（UserDefaults key：chatContextLength）
+    static let contextLengthOptions = [4096, 8192, 16384]
+    static let defaultContextLength = 8192
+
     /// 旧版本的默认提示词，用于迁移：用户没改过就换成新默认，改过则保留
     static let legacySystemPrompt = "You are a helpful assistant."
 
