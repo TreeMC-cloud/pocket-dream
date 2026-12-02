@@ -24,7 +24,7 @@ jobs:
 
       - name: Init logs
         run: |
-          echo "run ${GITHUB_RUN_NUMBER} sha ${GITHUB_SHA}" | tee -a build.log
+          echo "run ${GITHUB_RUN_NUMBER} sha ${GITHUB_SHA}" | tee build.log
           : > resolve.log
 
       - name: Restore app icon
