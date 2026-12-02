@@ -12,6 +12,8 @@ struct ChatView: View {
     @AppStorage("autoSpeak") private var autoSpeak = false
     @State private var runningCode: ExtractedCode?
     @AppStorage("agentMode") private var agentMode = true
+    @State private var now = Date()
+    private let ticker = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
     private var llmModels: [InstalledModel] {
         models.installed.filter { $0.kind == .llm }
@@ -89,6 +91,7 @@ struct ChatView: View {
             .onReceive(NotificationCenter.default.publisher(for: BackgroundTaskManager.expiredNotice)) { _ in
                 chat.backgroundHint = true
             }
+            .onReceive(ticker) { now = $0 }
             .onAppear {
                 if selectedID.isEmpty, let first = llmModels.first {
                     selectedID = first.id
@@ -110,6 +113,11 @@ struct ChatView: View {
 
     private var currentName: String {
         models.installedModel(id: selectedID)?.name ?? "选择模型"
+    }
+
+    /// 最后一条助手回复的 id，「重新生成」按钮只挂在它下面
+    private var lastAssistantID: UUID? {
+        chat.messages.last(where: { $0.role == .assistant })?.id
     }
 
     private var recommendedLLM: CatalogModel? {
@@ -275,6 +283,27 @@ struct ChatView: View {
                                         .font(.caption.weight(.semibold))
                                 }
                                 .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                            if let summary = ChatMetrics.summary(message: msg) {
+                                Text(summary)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            } else if chat.isGenerating,
+                                      msg.id == chat.messages.last?.id,
+                                      let start = msg.startedAt {
+                                Text("已耗时 \(ChatMetrics.format(now.timeIntervalSince(start))) 秒")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if !chat.isGenerating, msg.id == lastAssistantID {
+                                Button {
+                                    chat.regenerate()
+                                } label: {
+                                    Label("重新生成", systemImage: "arrow.clockwise")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.bordered)
                                 .controlSize(.small)
                             }
                             Spacer(minLength: 0)
