@@ -7,14 +7,9 @@ struct SettingsView: View {
     @AppStorage("sdComputeUnit") private var sdComputeUnit = "gpu"
     @AppStorage("chatContextLength") private var chatContextLength: Int = AppDefaults.defaultContextLength
 
-    /// 读取时把 0、未设置或非法值归一化为默认 8192；写入时原样落盘到 UserDefaults
-    private var effectiveContextLength: Int {
-        get {
-            AppDefaults.contextLengthOptions.contains(chatContextLength) ? chatContextLength : AppDefaults.defaultContextLength
-        }
-        set {
-            chatContextLength = newValue
-        }
+    /// 读取时把 0、未设置或非法值归一化为默认 8192；写入由 Binding 直接落盘到 UserDefaults
+    private var normalizedContextLength: Int {
+        AppDefaults.contextLengthOptions.contains(chatContextLength) ? chatContextLength : AppDefaults.defaultContextLength
     }
 
     var body: some View {
@@ -29,8 +24,8 @@ struct SettingsView: View {
                     .disabled(systemPrompt == AppDefaults.systemPrompt)
 
                     Picker("上下文长度", selection: Binding(
-                        get: { effectiveContextLength },
-                        set: { effectiveContextLength = $0 }
+                        get: { normalizedContextLength },
+                        set: { chatContextLength = $0 }
                     )) {
                         ForEach(AppDefaults.contextLengthOptions, id: \.self) { value in
                             Text("\(value)").tag(value)
