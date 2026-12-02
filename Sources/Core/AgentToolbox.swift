@@ -331,7 +331,7 @@ enum AgentToolbox {
     private static func runHTML(_ args: [String: Any]) -> String {
         guard let path = args["path"] as? String, let url = resolve(path),
               let html = try? String(contentsOf: url, encoding: .utf8) else {
-            return "失败：读不到 \(String(describing: args["path"])))"
+            return "失败：读不到 \(String(describing: args["path"]))"
         }
         NotificationCenter.default.post(name: AgentNotification.openPreview, object: html)
         return "成功：已在预览器打开 \(path)"
