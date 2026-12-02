@@ -7,6 +7,12 @@ struct ChatMessage: Identifiable, Equatable {
     let id = UUID()
     var role: Role
     var text: String
+    /// 本轮生成起始时间（仅助手回复使用）
+    var startedAt: Date?
+    /// 本轮生成结束时间（正常完成或停止时记录）
+    var finishedAt: Date?
+    /// 流式 chunk 计数，近似作为 token 数
+    var chunkCount: Int = 0
 }
 
 @MainActor
@@ -40,6 +46,15 @@ final class ChatEngine: ObservableObject {
         return saved
     }
 
+    /// 上下文长度：读取设置页写入的 UserDefaults；0、未设置或非法值一律按 8192
+    private var configuredContextLength: Int {
+        let stored = UserDefaults.standard.integer(forKey: "chatContextLength")
+        switch stored {
+        case 4096, 8192, 16384: return stored
+        default: return 8192
+        }
+    }
+
     func load(_ model: InstalledModel) async {
         guard model.kind == .llm, loadedModelID != model.id else { return }
         unload()
@@ -49,7 +64,7 @@ final class ChatEngine: ObservableObject {
             let c = try await LocalLLMClient.llama(
                 url: model.resourceURL,
                 parameter: .init(
-                    context: 8192,
+                    context: configuredContextLength,
                     temperature: 0.6,
                     topK: 40,
                     topP: 0.9
@@ -110,6 +125,12 @@ final class ChatEngine: ObservableObject {
         guard let client else { return }
         isGenerating = true
         BackgroundTaskManager.shared.beginAllowance(name: "local-generation")
+        // 记录本轮生成起始时间，并重置上一轮留下的计数与结束时间
+        if messages.last?.role == .assistant {
+            messages[messages.count - 1].startedAt = Date()
+            messages[messages.count - 1].finishedAt = nil
+            messages[messages.count - 1].chunkCount = 0
+        }
         let input = history(corrective: corrective)
 
         genTask = Task.detached(priority: .userInitiated) { [weak self] in
@@ -127,6 +148,7 @@ final class ChatEngine: ObservableObject {
                     await MainActor.run {
                         guard let self, !self.messages.isEmpty else { return }
                         self.messages[self.messages.count - 1].text += chunk
+                        self.messages[self.messages.count - 1].chunkCount += 1
                     }
                 }
             } catch {
@@ -157,8 +179,11 @@ final class ChatEngine: ObservableObject {
             return
         }
 
-        // Agent 能力：模型要求调工具，就真正执行，再把结果喂回去继续
+        // 记录本轮结束时间，用于耗时与速率统计
         let lastIndex = messages.count - 1
+        messages[lastIndex].finishedAt = Date()
+
+        // Agent 能力：模型要求调工具，就真正执行，再把结果喂回去继续
         let calls = agentMode ? AgentToolbox.parse(messages[lastIndex].text) : []
         if !calls.isEmpty, step >= AgentToolbox.maxStepsPerTurn {
             // 步数用完了：把裸露的工具代码块收掉，别让它糊在对话里
@@ -230,8 +255,27 @@ final class ChatEngine: ObservableObject {
     func stop() {
         genTask?.cancel()
         genTask = nil
+        // 停止时补记结束时间，留下的半截回复也能展示已耗时，便于之后重试
+        if messages.last?.role == .assistant, messages.last?.finishedAt == nil {
+            messages[messages.count - 1].finishedAt = Date()
+        }
         isGenerating = false
         BackgroundTaskManager.shared.endAllowance()
+    }
+
+    /// 重新生成：保留最后一条用户消息，移除其后的助手回复与工具记录，重新跑一轮。
+    /// 生成中不可调用，避免并发。
+    func regenerate() {
+        guard client != nil, !isGenerating,
+              let lastUserIndex = messages.lastIndex(where: { $0.role == .user }) else { return }
+        messages.removeSubrange((lastUserIndex + 1)...)
+        didRetry = false
+        didRetryFormat = false
+        step = 0
+        errorText = nil
+        backgroundHint = false
+        messages.append(ChatMessage(role: .assistant, text: ""))
+        startGeneration(corrective: false)
     }
 
     func clear() {
