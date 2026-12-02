@@ -5,6 +5,17 @@ struct SettingsView: View {
     @AppStorage("systemPrompt") private var systemPrompt = AppDefaults.systemPrompt
     @AppStorage("hfMirror") private var hfMirror = "huggingface.co"
     @AppStorage("sdComputeUnit") private var sdComputeUnit = "gpu"
+    @AppStorage("chatContextLength") private var chatContextLength: Int = AppDefaults.defaultContextLength
+
+    /// 读取时把 0、未设置或非法值归一化为默认 8192；写入时原样落盘到 UserDefaults
+    private var effectiveContextLength: Int {
+        get {
+            AppDefaults.contextLengthOptions.contains(chatContextLength) ? chatContextLength : AppDefaults.defaultContextLength
+        }
+        set {
+            chatContextLength = newValue
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -16,10 +27,22 @@ struct SettingsView: View {
                         systemPrompt = AppDefaults.systemPrompt
                     }
                     .disabled(systemPrompt == AppDefaults.systemPrompt)
+
+                    Picker("上下文长度", selection: Binding(
+                        get: { effectiveContextLength },
+                        set: { effectiveContextLength = $0 }
+                    )) {
+                        ForEach(AppDefaults.contextLengthOptions, id: \.self) { value in
+                            Text("\(value)").tag(value)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("数值越大越吃内存，重新加载模型后生效")
+                        .font(.caption).foregroundStyle(.secondary)
                 } header: {
                     Text("对话")
                 } footer: {
-                    Text("默认提示词已针对小模型优化：让它直接交付完整代码、做小游戏，并禁止「作为 AI 我没有权限」这类推扗。改坏了一键恢复。")
+                    Text("默认提示词已针对小模型优化：让它直接交付完整代码、做小游戏，并禁止「作为 AI 我没有权限」这类推托。改坏了一键恢复。")
                 }
 
                 Section {
@@ -82,7 +105,7 @@ struct SettingsView: View {
                 }
 
                 Section("关于") {
-                    LabeledContent("版本", value: "0.2.0")
+                    LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.0")
                     LabeledContent("生图引擎", value: "Apple CoreML · ANE/GPU 可选")
                     LabeledContent("对话引擎", value: "llama.cpp · Metal")
                     Text("Pocket Dream：本地离线 AI 工作台。生图能力参考 local-dream，合体形态参考 omni-pocket。全部推理在本机完成，不上传任何数据。")
