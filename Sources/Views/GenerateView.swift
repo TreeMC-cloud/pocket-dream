@@ -74,18 +74,22 @@ struct GenerateView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                         .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Color.black.opacity(0.06)))
                         .padding(.bottom, 26)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
             .onChange(of: toast) { _, value in
                 guard value != nil else { return }
                 Task {
                     try? await Task.sleep(nanoseconds: 1_600_000_000)
-                    toast = nil
+                    withAnimation(.easeOut(duration: 0.2)) { toast = nil }
                 }
             }
         }
     }
+
+    // MARK: - 空状态：一键下载
 
     private var emptyState: some View {
         VStack(spacing: 18) {
@@ -137,6 +141,8 @@ struct GenerateView: View {
             return reason
         }
     }
+
+    // MARK: - 主体
 
     private var content: some View {
         ScrollView {
@@ -220,6 +226,8 @@ struct GenerateView: View {
                         ProgressView(value: diffusion.progress)
                         HStack {
                             Text(diffusion.stepText).font(.footnote).foregroundStyle(.secondary)
+                            Text("已耗时 \(diffusion.elapsedSeconds) 秒")
+                                .font(.footnote).foregroundStyle(.secondary)
                             Spacer()
                             Button("取消", role: .destructive) { diffusion.cancel() }
                         }
@@ -243,6 +251,12 @@ struct GenerateView: View {
                                 .aspectRatio(contentMode: .fit)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
 
+                            if let secs = diffusion.finalElapsed {
+                                Text("生成耗时 \(secs) 秒")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+
                             HStack(spacing: 12) {
                                 Button {
                                     gallery.save(image: result, prompt: diffusion.lastPrompt)
@@ -254,10 +268,18 @@ struct GenerateView: View {
                                 .disabled(savedToGallery)
 
                                 Button {
-                                    gallery.saveToPhotos(result)
-                                    toast = "已保存到系统相册"
+                                    Task {
+                                        switch await gallery.saveToPhotos(result) {
+                                        case .success:
+                                            toast = "已保存到相册"
+                                        case .denied:
+                                            toast = "相册权限未开启，请到系统设置中允许添加照片"
+                                        case .failed(let msg):
+                                            toast = "保存失败：\(msg)"
+                                        }
+                                    }
                                 } label: {
-                                    Label("系统相册", systemImage: "square.and.arrow.down")
+                                    Label("存到相册", systemImage: "square.and.arrow.down")
                                 }
 
                                 ShareLink(item: Image(uiImage: result),
@@ -273,7 +295,7 @@ struct GenerateView: View {
                                 Button {
                                     params.startingImage = result
                                     params.strength = 0.55
-                                    toast = "已设为参考图，调好重绘强度再生成"
+                                    toast = "已设为参考图，可调整重绘强度后再次生成"
                                 } label: {
                                     Label("用这张继续改", systemImage: "wand.and.stars")
                                 }
