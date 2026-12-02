@@ -71,7 +71,7 @@ struct ModelsView: View {
                 case .downloading:
                     ProgressView(value: state.fraction)
                     HStack {
-                        Text("后台下载中 \(Int(state.fraction * 100))%").font(.caption).foregroundStyle(.secondary)
+                        Text("\(Int(state.fraction * 100))%").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Button("取消", role: .destructive) { models.cancelDownload(model.id) }
                             .font(.caption)
