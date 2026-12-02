@@ -25,6 +25,7 @@ struct DownloadState: Equatable {
 
 @MainActor
 final class ModelStore: ObservableObject {
+    /// 供 AppDelegate 在后台被系统唤醒时重新接线
     static weak var shared: ModelStore?
 
     @Published var installed: [InstalledModel] = []
@@ -78,7 +79,6 @@ final class ModelStore: ObservableObject {
                 self.downloads[modelID] = DownloadState(phase: .extracting, fraction: 1)
                 let extractDir = fileURL.deletingLastPathComponent()
                     .appendingPathComponent("extracted", isDirectory: true)
-                let store = self
                 Task.detached(priority: .userInitiated) {
                     let fm = FileManager.default
                     do {
@@ -89,12 +89,12 @@ final class ModelStore: ObservableObject {
                         try fm.unzipItem(at: fileURL, to: extractDir)
                         try? fm.removeItem(at: fileURL)
                         await MainActor.run {
-                            store.downloads[modelID] = nil
-                            store.refresh()
+                            self.downloads[modelID] = nil
+                            self.refresh()
                         }
                     } catch {
                         await MainActor.run {
-                            store.downloads[modelID] = DownloadState(
+                            self.downloads[modelID] = DownloadState(
                                 phase: .failed("解压失败：\(error.localizedDescription)"), fraction: 0)
                         }
                     }
@@ -130,6 +130,7 @@ final class ModelStore: ObservableObject {
         installed = result
     }
 
+    /// 在解压目录中递归寻找包含 TextEncoder.mlmodelc 的目录
     nonisolated private static func findResourceDir(under root: URL) -> URL? {
         let fm = FileManager.default
         guard let en = fm.enumerator(at: root,
